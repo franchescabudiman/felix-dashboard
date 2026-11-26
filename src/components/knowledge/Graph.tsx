@@ -55,15 +55,16 @@ export function buildGraph(data: KnowledgeGraph) {
     if (!g.hasNode(a) || !g.hasNode(b) || g.hasEdge(a, b)) return;
     const same = g.getNodeAttribute(a, "group") === g.getNodeAttribute(b, "group");
     g.addEdge(a, b, {
-      weight: same ? 3 : 0.4, size: 0.7, curvature: 0.2 + rand() * 0.15,
-      color: rgba(g.getNodeAttribute(a, "borderColor") ?? g.getNodeAttribute(a, "color"), 0.22),
+      weight: (same ? 6 : 0.3) * (Math.max(deg.get(a) ?? 0, deg.get(b) ?? 0) > 20 ? 0.3 : 1), size: 0.55, curvature: 0.2 + rand() * 0.15,
+      color: rgba(g.getNodeAttribute(a, "borderColor") ?? g.getNodeAttribute(a, "color"), 0.11),
       type: "curved",
     });
   });
   const n = g.order;
+  // shortcut: layout runs on the main thread (about 90 ms at 114 notes, 1.5 s at 1000, 3 s at 1500); move it to the FA2 web worker beyond about 2000 notes.
   forceAtlas2.assign(g, {
     iterations: n < 300 ? 500 : 250,
-    settings: { ...forceAtlas2.inferSettings(g), linLogMode: true, edgeWeightInfluence: 1, gravity: 1.2, scalingRatio: 6, slowDown: 2 },
+    settings: { ...forceAtlas2.inferSettings(g), linLogMode: true, edgeWeightInfluence: 1, gravity: 0.35, scalingRatio: 24, slowDown: 2 },
   });
   return g;
 }
@@ -94,8 +95,15 @@ export default function KnowledgeGraphView(p: GraphProps) {
       },
       labelFont: '"Inter Variable", Inter, system-ui, sans-serif',
       labelSize: 12, labelColor: { color: "#b4b4bb" },
-      labelRenderedSizeThreshold: 8, labelDensity: 0.8, labelGridCellSize: 90,
+      labelRenderedSizeThreshold: 10, labelDensity: 0.6, labelGridCellSize: 110,
       zIndex: true, minCameraRatio: 0.05, maxCameraRatio: 8,
+      defaultDrawNodeLabel: (ctx, d, s) => {
+        if (!d.label) return;
+        ctx.font = `${s.labelWeight} ${s.labelSize}px ${s.labelFont}`;
+        ctx.lineWidth = 4; ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(18,18,19,0.9)";
+        ctx.strokeText(d.label, d.x + d.size + 4, d.y + 4);
+        ctx.fillStyle = "#b4b4bb"; ctx.fillText(d.label, d.x + d.size + 4, d.y + 4);
+      },
       defaultDrawNodeHover: (ctx, d, s) => {
         ctx.font = `${s.labelWeight} ${s.labelSize}px ${s.labelFont}`;
         const w = ctx.measureText(d.label ?? "").width + 14;
@@ -118,7 +126,7 @@ export default function KnowledgeGraphView(p: GraphProps) {
         const s = state.current;
         if (s.selected) {
           const on = graph.extremities(e).includes(s.selected);
-          return on ? { ...d, color: rgba(PLUM, 0.85), size: 1.4, zIndex: 2 } : { ...d, color: "rgba(60,60,66,0.1)" };
+          return on ? { ...d, color: rgba(PLUM, 0.85), size: 1.4, zIndex: 2 } : { ...d, color: "rgba(60,60,66,0.05)" };
         }
         if (s.focusGroup) {
           const [a, b] = graph.extremities(e);
@@ -148,12 +156,12 @@ export default function KnowledgeGraphView(p: GraphProps) {
     sigma.on("clickStage", () => state.current.onSelect(null));
 
     // Numbers for review: layout time and render cost.
-    let renders = 0, renderMs = 0, tr = 0;
+    let renders = 0, renderMs = 0, tr = 0, firstRender = 0;
     sigma.on("beforeRender", () => { tr = performance.now(); });
-    sigma.on("afterRender", () => { renders++; renderMs += performance.now() - tr; });
+    sigma.on("afterRender", () => { if (!firstRender) firstRender = performance.now() - t0; renders++; renderMs += performance.now() - tr; });
     const w = window as unknown as { __kgStats?: () => object; __kgBench?: () => Promise<object> };
     const hash = [...graph.nodes()].reduce((h, n) => (h * 31 + Math.round(graph.getNodeAttribute(n, "x") * 1000)) | 0, 7);
-    w.__kgStats = () => ({ nodes: graph.order, edges: graph.size, layoutMs, layoutHash: hash, firstRenderMs: performance.now() - t0, renders, avgRenderMs: renderMs / Math.max(1, renders) });
+    w.__kgStats = () => ({ nodes: graph.order, edges: graph.size, layoutMs, layoutHash: hash, firstRenderMs: firstRender, renders, avgRenderMs: renderMs / Math.max(1, renders) });
     w.__kgBench = () => new Promise((res) => {
       const cam = sigma.getCamera(); const frames: number[] = []; let last = performance.now(), i = 0; renders = 0; renderMs = 0;
       const step = () => {
@@ -176,7 +184,7 @@ export default function KnowledgeGraphView(p: GraphProps) {
     if (!s || !p.flyTo) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const d = p.selected ? s.getNodeDisplayData(p.selected) : null;
-    if (d) s.getCamera().animate({ x: d.x, y: d.y, ratio: 0.3 }, { duration: reduced ? 0 : 700 });
+    if (d) s.getCamera().animate({ x: d.x, y: d.y, ratio: 0.5 }, { duration: reduced ? 0 : 700 });
   }, [p.flyTo, p.selected]);
 
   useEffect(() => {

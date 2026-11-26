@@ -47,7 +47,9 @@ export function KnowledgePage() {
     return { byId, adj, deg, clusters };
   }, [data]);
 
-  const hits = query.trim() ? (data?.nodes.filter((n) => n.title.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 6) ?? []) : [];
+  const q = query.trim().toLowerCase();
+  const rank = (n: KnowledgeNode) => (n.title.toLowerCase() === q || (n.isMe && n.title.toLowerCase().includes(q)) ? 0 : n.title.toLowerCase().startsWith(q) ? 1 : 2);
+  const hits = q ? (data?.nodes.filter((n) => n.title.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b)).slice(0, 6) ?? []) : [];
   const node = selected ? idx.byId.get(selected) : undefined;
 
   const select = (id: string | null, fly = false) => {
@@ -60,7 +62,7 @@ export function KnowledgePage() {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col px-[18px] pb-24 pt-3 md:h-[calc(100dvh-56px)] md:px-10 md:pb-7">
+    <div className="mx-auto flex w-full max-w-[1143px] flex-1 flex-col px-[18px] pb-24 pt-3 md:h-[calc(100dvh-56px)] md:flex-none md:px-10 md:pb-7">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-semibold tracking-tight">Knowledge</h1>

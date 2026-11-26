@@ -145,7 +145,7 @@ export default function AgentPage() {
   const queued = list.filter((t) => t.status === "queued").length;
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] flex-1 px-[18px] pb-8 pt-3 md:px-10">
+    <div className="mx-auto w-full max-w-[1143px] flex-1 px-[18px] pb-8 pt-3 md:px-10">
       <h1 className="text-[22px] font-semibold tracking-tight">Agent</h1>
       <p className="mt-0.5 text-[14px] text-ink-2">{all ? `${running} running · ${pending?.length ?? 0} waiting on you` : " "}</p>
       {error && <p className="mt-6 text-[13px] text-ink-3">Felix is not connected yet. Turn on Demo data in Settings to look around.</p>}
