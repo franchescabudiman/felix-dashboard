@@ -90,6 +90,26 @@ test("approve a Felix item: one commit that changes only its status line, then s
   assert.equal(fake.commits().length, n);
 });
 
+test("decisions survive a busy repo: 150 unrelated commits later, still saved and still refused twice", async () => {
+  await call("/approvals/decide", { body: { id: ID, decision: "approved" } });
+  await call("/approvals/decide", { body: { id: S, decision: "approved" } });
+  for (let i = 0; i < 150; i++) fake.felixCommit(`memory/notes/n${i}.md`, `note ${i}\n`);
+  const items = (await call("/approvals")).json;
+  assert.equal(items.find((a: any) => a.id === ID).saved.decision, "approved");
+  assert.equal(items.find((a: any) => a.id === S).saved.decision, "approved");
+  assert.equal((await call("/approvals/decide", { body: { id: ID, decision: "rejected" } })).status, 409);
+  assert.equal((await call("/approvals/decide", { body: { id: S, decision: "rejected" } })).status, 409);
+});
+
+test("only a daily log line counts as picked up, not a generated page that repeats the id", async () => {
+  await call("/approvals/decide", { body: { id: ID, decision: "approved" } });
+  fake.felixCommit("outputs/knowledge-graph/index.html", `<p>${ID} status: approved</p>\n`);
+  fake.felixCommit("memory/blockers-notes.md", `${ID}\n`);
+  assert.equal((await call("/approvals")).json.find((a: any) => a.id === ID).saved.pickedUp, false);
+  fake.felixCommit("swify/memory/log/2026-11-26.md", `- relayed ${ID}\n`);
+  assert.equal((await call("/approvals")).json.find((a: any) => a.id === ID).saved.pickedUp, true);
+});
+
 test("a clash with a Felix commit saves nothing", async () => {
   const before = fake.file(BLOCKERS);
   const n = fake.commits().length;
@@ -261,5 +281,11 @@ test("Cloudflare Access: signature, issuer, audience, expiry and email are all c
   await refused(req(`${t[0]}.${Buffer.from(JSON.stringify({ iss: fake.base, aud: [AUD], email: EMAIL, exp: 9e9 })).toString("base64url")}.${t[2]}`));
   await refused(req(`${Buffer.from('{"alg":"none"}').toString("base64url")}.${t[1]}.`));
   await refused(req(fake.sign()), { ...env, ACCESS_AUD: "" }, 503);
+  // Unknown key ids refetch the keys at most once a minute.
+  const certs = () => fake.requests.filter((r: string) => r.endsWith("/cdn-cgi/access/certs")).length;
+  const n = certs();
+  await refused(req(fake.sign({}, "rotated-1")));
+  await refused(req(fake.sign({}, "rotated-2")));
+  assert.ok(certs() - n <= 1, "at most one refetch");
   await refused(req(fake.sign()), { ...env, ACCESS_TEAM_DOMAIN: "https://example.com" }, 503);
 });

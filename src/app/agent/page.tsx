@@ -4,7 +4,8 @@ import { toHtml } from "@/components/knowledge/note-html";
 import { SavedText } from "@/components/home/Cards";
 import { activity, approvals, schedules, stats, tasks, useSource } from "@/data";
 import type { Approval, ManualWork, Task } from "@/data";
-import { modeOf, useSettings } from "@/lib/settings";
+import { emit } from "@/data/source";
+import { modeOf, onMac as servedByMac, useHydrated, useSettings } from "@/lib/settings";
 import { formatAgo, formatClock, formatElapsed } from "@/lib/time";
 
 const DOT: Record<Task["status"], string> = {
@@ -120,6 +121,7 @@ const MAC_DASHBOARD = "http://localhost:3000/agent";
 
 /** Work only the Mac can do. On the Mac it can be handed to Felix there; in the cloud it waits for the Mac. */
 function ManualBanner({ m, onMac, onSent }: { m: ManualWork; onMac: boolean; onSent: (n: Notice) => void }) {
+  const local = useHydrated() && servedByMac(); // cloud mode on the Mac's own dashboard: the switch is one tap away
   const [step, setStep] = useState<"idle" | "review" | "confirm">("idle");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -172,8 +174,11 @@ function ManualBanner({ m, onMac, onSent }: { m: ManualWork; onMac: boolean; onS
             </>
           ) : canRun ? (
             <button type="button" onClick={() => setStep("confirm")} className={btn}>Run on this Mac</button>
+          ) : !onMac && m.status === "waiting" && local ? (
+            <a href="/settings" className="grid h-[30px] place-items-center rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Switch to This Mac</a>
           ) : !onMac && m.status === "waiting" ? (
-            <a href={MAC_DASHBOARD} className="grid h-[30px] place-items-center rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Open on my Mac</a>
+            // Hidden on phones: the link only works on the Mac itself.
+            <a href={MAC_DASHBOARD} className="hidden h-[30px] place-items-center rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover md:grid">Open on my Mac</a>
           ) : null}
         </div>
       </div>
@@ -262,7 +267,16 @@ function Scheduled() {
 
 export default function AgentPage() {
   const { data: pending } = useSource(() => approvals.pending(), "approvals");
-  const { data: manual } = useSource(() => approvals.manual(), "approvals");
+  const { data: manualList } = useSource(() => approvals.manual(), "approvals");
+  const manual = manualList?.items;
+  const [checking, setChecking] = useState(false);
+  const check = () => {
+    setChecking(true);
+    approvals.manual(true).catch(() => {}).finally(() => {
+      setChecking(false);
+      emit("approvals");
+    });
+  };
   const onMac = modeOf(useSettings(), "approvals") !== "cloud";
   const { data: all, error } = useSource(() => tasks.list(), "tasks");
   const { data: st } = useSource(() => stats.today(), "stats");
@@ -294,6 +308,18 @@ export default function AgentPage() {
         <div className="flex min-w-0 flex-col gap-[17px]">
           {pending?.map((a) => <ApprovalBanner key={a.id} a={a} onSent={setNotice} />)}
           {manual?.map((m) => <ManualBanner key={m.id} m={m} onMac={onMac} onSent={setNotice} />)}
+          {manualList?.checked && (
+            <p className="-mt-2 flex flex-wrap items-baseline gap-x-3 text-[12px] text-ink-3">
+              <span role={manualList.checked.error ? "alert" : undefined}>
+                {manualList.checked.error
+                  ? `Couldn't check GitHub for new work: ${manualList.checked.error} Showing the copy on this Mac.`
+                  : `Manual work checked on GitHub at ${formatClock(new Date(manualList.checked.at))}.`}
+              </span>
+              <button type="button" disabled={checking} onClick={check} className="text-accent-text hover:underline disabled:text-ink-3 disabled:no-underline">
+                {checking ? "Checking…" : "Check for new work"}
+              </button>
+            </p>
+          )}
           <section className="rounded-xl border border-line bg-card p-[18px]">
             <div role="tablist" className="mb-2 flex gap-1 text-[13px]">
               {(["Running", "Queued", "History"] as const).map((t) => (

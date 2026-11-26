@@ -1,6 +1,7 @@
 // F.E.L.I.X. service worker: caches only versioned static files (scripts, styles, fonts, icons) so the installed app
 // opens fast. Pages, /api and anything with approvals or messages always go to the network and are never stored.
-const CACHE = "felix-static-v1";
+// One cache per build (the page registers /sw.js?v=<build id>); activate deletes every older one.
+const CACHE = `felix-static-${new URL(self.location.href).searchParams.get("v") || "dev"}`;
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

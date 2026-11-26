@@ -16,7 +16,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => startLive(where), [where]);
   // Installable app (phone): static files only, see public/sw.js. Not in dev, where files change on every save.
   useEffect(() => {
-    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) navigator.serviceWorker.register(`/sw.js?v=${process.env.NEXT_PUBLIC_BUILD_ID}`).catch(() => {});
   }, []);
 
   return (

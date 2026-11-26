@@ -78,7 +78,9 @@ const settle = (page) => page.waitForTimeout(1500);
     await page.getByText("Your Mac is on it.").waitFor();
     if (mode === "cloud") {
       await manual.getByText("Waiting for your Mac.").waitFor();
-      assert.equal(await manual.getByRole("link", { name: "Open on my Mac" }).getAttribute("href"), "http://localhost:3000/agent");
+      // The link only works on the Mac, so phones do not show it.
+      if (s.mobile) assert.equal(await manual.locator('a[href="http://localhost:3000/agent"]').isVisible(), false);
+      else assert.equal(await manual.getByRole("link", { name: "Open on my Mac" }).getAttribute("href"), "http://localhost:3000/agent");
     }
     await shot("agent");
 

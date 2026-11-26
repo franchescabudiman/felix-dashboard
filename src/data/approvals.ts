@@ -1,5 +1,5 @@
 import { emit, getJson, makeSource, modelAlias, postJson } from "./source";
-import type { Approval, ManualWork } from "./types";
+import type { Approval, ManualList, ManualWork } from "./types";
 
 export interface ApprovalsSource {
   pending(): Promise<Approval[]>;
@@ -10,8 +10,8 @@ export interface ApprovalsSource {
   decide(id: string, decision: "approved" | "rejected", resend?: boolean): Promise<string>;
   /** Markdown of the approval's details_path, or null when it has none. */
   details(a: Approval): Promise<string | null>;
-  /** Manual work for the Mac (```manual blocks) that is not done yet. */
-  manual(): Promise<ManualWork[]>;
+  /** Manual work for the Mac (```manual blocks) that is not done yet. Mac: pulls new work from GitHub first; `check` = now. */
+  manual(check?: boolean): Promise<ManualList>;
   /** Mac only: hands a waiting item to Felix on this Mac. Returns one sentence saying what was sent. */
   runManual(id: string, resend?: boolean): Promise<string>;
   /** The item's handoff file (the steps for FELIX local). */
@@ -67,7 +67,7 @@ const mock: ApprovalsSource = {
     return null;
   },
   async manual() {
-    return mockManual;
+    return { items: mockManual };
   },
   async runManual(id) {
     mockManual = mockManual.map((m) => (m.id === id ? { ...m, status: "picked-up" } : m));
@@ -95,7 +95,7 @@ const real: ApprovalsSource = {
     if (!a.detailsPath) return null;
     return (await getJson<{ markdown: string }>(`/api/approvals/details?id=${encodeURIComponent(a.id)}`)).markdown;
   },
-  manual: () => getJson<ManualWork[]>("/api/manual"),
+  manual: (check = false) => (check ? postJson<ManualList>("/api/manual/check", {}) : getJson<ManualList>("/api/manual")),
   async runManual(id, resend = false) {
     try {
       await postJson("/api/manual/run", { id, resend, model: modelAlias() });
@@ -126,7 +126,7 @@ const cloud: ApprovalsSource = {
     if (!a.detailsPath) return null;
     return (await getJson<{ markdown: string }>(`/api/cloud/approvals/details?id=${encodeURIComponent(a.id)}`)).markdown;
   },
-  manual: () => getJson<ManualWork[]>("/api/cloud/manual"),
+  manual: async () => ({ items: await getJson<ManualWork[]>("/api/cloud/manual") }),
   async runManual() {
     throw new Error("Only the dashboard on your Mac can start Felix there.");
   },

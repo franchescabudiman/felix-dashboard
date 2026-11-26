@@ -90,19 +90,27 @@ export function github(env: GhEnv) {
       const j = await res.json();
       return Array.isArray(j) ? (j as { name: string; type: string }[]).filter((x) => x.type === "file").map((x) => x.name) : [];
     }),
-    /** Commits on main since `since` (ISO), newest first. shortcut: one page of 100; enough for 14 days of dashboard decisions. */
-    commits: (since: string) => cached(`c:${since.slice(0, 15)}`, async () => {
-      const res = await call(`/commits?sha=${branch}&since=${encodeURIComponent(since)}&per_page=100`);
-      if (!res.ok) throw fail(res);
-      return ((await res.json()) as { sha: string; commit: { message: string; committer?: { date?: string } } }[])
-        .map((c) => ({ sha: c.sha, message: c.commit.message, at: c.commit.committer?.date ?? "" }));
+    /**
+     * Commits on main since `since` (ISO) that touched `path`, newest first. Filtered by path because the repo makes
+     * 25–60 commits a day; paged (100 each). shortcut: stops after 5 pages (500 commits to one file); raise if a file gets busier.
+     */
+    commits: (path: string, since: string) => cached(`c:${path}:${since.slice(0, 15)}`, async () => {
+      const out: { sha: string; message: string; at: string }[] = [];
+      for (let page = 1; page <= 5; page++) {
+        const res = await call(`/commits?sha=${branch}&path=${encodeURIComponent(path)}&since=${encodeURIComponent(since)}&per_page=100&page=${page}`);
+        if (!res.ok) throw fail(res);
+        const list = (await res.json()) as { sha: string; commit: { message: string; committer?: { date?: string } } }[];
+        out.push(...list.map((c) => ({ sha: c.sha, message: c.commit.message, at: c.commit.committer?.date ?? "" })));
+        if (list.length < 100) break;
+      }
+      return out;
     }),
-    /** Lines added on main since commit `base` (all files except `skip`). shortcut: GitHub caps a compare at 300 files. */
-    added: (base: string, skip: string) => cached(`a:${base}`, async () => {
+    /** Lines added on main since commit `base`, in files whose path matches `only`. shortcut: GitHub caps a compare at 300 files. */
+    added: (base: string, only: RegExp) => cached(`a:${base}:${only.source}`, async () => {
       const res = await call(`/compare/${base}...${branch}`);
       if (!res.ok) throw fail(res);
       const j = (await res.json()) as { files?: { filename: string; patch?: string }[] };
-      return (j.files ?? []).filter((f) => f.filename !== skip)
+      return (j.files ?? []).filter((f) => only.test(f.filename))
         .flatMap((f) => (f.patch ?? "").split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")));
     }, 60_000),
   };

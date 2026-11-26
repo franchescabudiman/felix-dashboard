@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { felixDir, httpError, readDash, writeDash } from "./felix-dir.ts";
@@ -7,11 +8,31 @@ import { BLOCKER_FILES, ID_RE, toManual, type ManualItem } from "./parse.ts";
  * Manual work on the Mac: ```manual blocks in Felix's blockers.md (cloud Felix writes them; FELIX local sets their status).
  * "Run on this Mac" hands one to the local runner. The dashboard never edits the block: what it told Felix is kept in
  * .dashboard/sent-manual.json with the same sending / sent / unsent rules as approvals.
- * shortcut: the Mac sees new items only after its Felix folder has pulled from GitHub; add a pull here if that lag hurts.
+ * New items come from cloud Felix through GitHub, so the list first pulls Felix's folder (see pullFelix).
  */
 const SENT = "sent-manual.json";
 interface SentRecord { created: string; state: "sending" | "sent" | "unsent"; at: string; pid: number; error?: string }
 export type MacManual = ManualItem & { sending?: boolean; sent?: boolean; unsent?: string };
+
+/**
+ * `git pull --ff-only` in Felix's folder, at most once a minute (or every 10 s when the user presses "Check for new
+ * work"). Never merges or overwrites: if the pull cannot fast-forward (local changes, offline), the copy on disk is
+ * used and the reason is shown. No shell; git may not prompt for a password.
+ */
+let pulled: { at: number; error?: string; running?: Promise<void> } = { at: 0 };
+export function pullFelix(force = false): Promise<{ at: number; error?: string }> {
+  if (pulled.running) return pulled.running.then(() => pulled);
+  if (Date.now() - pulled.at < (force ? 10_000 : 60_000)) return Promise.resolve(pulled);
+  const running = new Promise<void>((done) => {
+    execFile("git", ["-C", felixDir(), "pull", "--ff-only", "-q"], { timeout: 20_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, _out, stderr) => {
+      const why = String(stderr || (err as NodeJS.ErrnoException | null)?.code || err?.message || "").trim().split("\n")[0].replace(/^(fatal|error):\s*/i, "").slice(0, 160);
+      pulled = { at: Date.now(), ...(err ? { error: why ? (/[.!?]$/.test(why) ? why : `${why}.`) : "git pull failed." } : {}) };
+      done();
+    });
+  });
+  pulled = { ...pulled, running };
+  return running.then(() => pulled);
+}
 
 export async function loadManual() {
   const text = await fs.readFile(path.join(/*turbopackIgnore: true*/ felixDir(), BLOCKER_FILES.felix), "utf8").catch(() => "");
@@ -31,13 +52,15 @@ function recordFor(sent: Record<string, SentRecord>, m: ManualItem): SentRecord 
   return r.state === "sending" && r.pid !== process.pid ? { ...r, state: "unsent", error: "The dashboard stopped while Felix was working on it." } : r;
 }
 
-/** Every item that is not done, with what this Mac told Felix about it. */
-export async function visibleManual(): Promise<MacManual[]> {
+/** Every item that is not done, with what this Mac told Felix about it, after pulling new work from GitHub. */
+export async function visibleManual(force = false): Promise<{ items: MacManual[]; checked: { at: string; error?: string } }> {
+  const pull = await pullFelix(force);
   const [{ items }, sent] = await Promise.all([loadManual(), readSent()]);
-  return items.filter((m) => m.status !== "done").map((m) => {
+  const checked = { at: new Date(pull.at).toISOString(), ...(pull.error ? { error: pull.error } : {}) };
+  return { checked, items: items.filter((m) => m.status !== "done").map((m) => {
     const r = recordFor(sent, m);
     return { ...m, ...(r?.state === "sending" ? { sending: true } : r?.state === "sent" ? { sent: true } : r?.state === "unsent" ? { unsent: r.error ?? "Felix was not told." } : {}) };
-  });
+  }) };
 }
 
 let writing: Promise<unknown> = Promise.resolve();

@@ -32,7 +32,7 @@ function load(root) {
 export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireStatus = 200 }) {
   let files = load(root);
   let n = 0;
-  const commits = [{ sha: "c0".padEnd(40, "0"), message: "initial", at: new Date(Date.now() - 3600_000).toISOString(), files: new Map(files) }];
+  const commits = [{ sha: "c0".padEnd(40, "0"), message: "initial", at: new Date(Date.now() - 3600_000).toISOString(), files: new Map(files), paths: [...files.keys()] }];
   const fires = [];
   const requests = [];
   let conflictNext = false;
@@ -42,7 +42,7 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
 
   const commit = (message, changes) => {
     for (const [p, buf] of Object.entries(changes)) files.set(p, buf);
-    const c = { sha: crypto.createHash("sha1").update(`${++n}${message}`).digest("hex"), message, at: new Date().toISOString(), files: new Map(files) };
+    const c = { sha: crypto.createHash("sha1").update(`${++n}${message}`).digest("hex"), message, at: new Date().toISOString(), files: new Map(files), paths: Object.keys(changes) };
     commits.push(c);
     return c;
   };
@@ -76,7 +76,7 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
           const f = files.get(u.searchParams.get("path"));
           return f ? send(res, 200, f, "text/plain") : send(res, 404, "missing");
         }
-        if (u.pathname === "/_fake/state") return send(res, 200, { commits: commits.map(({ files: _f, ...c }) => c), fires });
+        if (u.pathname === "/_fake/state") return send(res, 200, { commits: commits.map(({ files: _f, paths: _p, ...c }) => c), fires });
       }
       const fire = u.pathname.match(/^\/v1\/claude_code\/routines\/([\w-]+)\/fire$/);
       if (fire && req.method === "POST") {
@@ -116,8 +116,13 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
         return send(res, cur ? 200 : 201, { content: { path: p }, commit: { sha: c.sha, committer: { date: c.at } } });
       }
       if (kind === "commits") {
+        // Like GitHub: newest first, optional path filter, per_page (default 30) and page.
         const since = Date.parse(u.searchParams.get("since") ?? "") || 0;
-        return send(res, 200, commits.filter((c) => Date.parse(c.at) >= since).reverse().map((c) => ({ sha: c.sha, commit: { message: c.message, committer: { date: c.at } } })));
+        const only = u.searchParams.get("path");
+        const per = Math.min(100, Number(u.searchParams.get("per_page") ?? 30));
+        const page = Number(u.searchParams.get("page") ?? 1);
+        const list = commits.filter((c) => Date.parse(c.at) >= since && (!only || c.paths.includes(only))).reverse();
+        return send(res, 200, list.slice((page - 1) * per, page * per).map((c) => ({ sha: c.sha, commit: { message: c.message, committer: { date: c.at } } })));
       }
       if (kind === "compare") {
         const base = commits.find((c) => c.sha === p.split("...")[0]);
@@ -135,9 +140,9 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
 
   const b64u = (v) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
   /** A Cloudflare Access style token signed by this fake team. */
-  const sign = (claims = {}) => {
+  const sign = (claims = {}, kid = "fake-kid") => {
     const now = Math.floor(Date.now() / 1000);
-    const head = b64u({ alg: "RS256", kid: "fake-kid", typ: "JWT" });
+    const head = b64u({ alg: "RS256", kid, typ: "JWT" });
     const pay = b64u({ iss: base, aud: [AUD], email: EMAIL, exp: now + 3600, iat: now, ...claims });
     return `${head}.${pay}.${crypto.sign("RSA-SHA256", Buffer.from(`${head}.${pay}`), privateKey).toString("base64url")}`;
   };
@@ -145,7 +150,7 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
   return {
     base, env, sign, fires, requests, opts,
     file: (p) => files.get(p)?.toString("utf8") ?? null,
-    commits: () => commits.map(({ files: _f, ...c }) => c),
+    commits: () => commits.map(({ files: _f, paths: _p, ...c }) => c),
     felixCommit: (p, content, message = "Felix auto-backup") => commit(message, { [p]: Buffer.from(content) }),
     conflictNext: () => (conflictNext = true),
     reset: () => ((files = load(root)), commits.splice(1), (fires.length = 0)),

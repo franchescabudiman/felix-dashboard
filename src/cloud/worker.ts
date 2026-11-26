@@ -83,11 +83,17 @@ const DETAIL_ROOTS = /^((swify\/)?memory|outputs)\//;
 
 // ---------- Approvals ----------
 
-/** What the dashboard decided, from its own commit messages: "dashboard: Approved <id>[ (Swify)]" + "created: <date>". */
+/**
+ * What the dashboard decided, from its own commit messages: "dashboard: Approved <id>[ (Swify)]" + "created: <date>".
+ * Felix decisions are commits to Felix's blockers.md, Swify ones commits to the inbox; history is read per file.
+ * shortcut: decisions older than 30 days are forgotten, so a still-pending item would show again; Felix resolves long before.
+ */
 interface Rec { decision: Decision; created: string; sha: string; at: string }
 async function decisions(gh: GitHub): Promise<Map<string, Rec>> {
   const out = new Map<string, Rec>();
-  for (const c of await gh.commits(new Date(Date.now() - 14 * DAY).toISOString())) {
+  const since = new Date(Date.now() - 30 * DAY).toISOString();
+  const [felix, swify] = await Promise.all([gh.commits(BLOCKER_FILES.felix, since), gh.commits(INBOX, since)]);
+  for (const c of [...felix, ...swify].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))) {
     const m = c.message.match(/^dashboard: (Approved|Rejected) ([A-Za-z0-9._-]+)(?: \(Swify\))?(?:\s+created: (\S+))?/);
     if (m && !out.has(m[2])) out.set(m[2], { decision: m[1] === "Approved" ? "approved" : "rejected", created: m[3] ?? "", sha: c.sha, at: c.at });
   }
@@ -118,8 +124,10 @@ async function approvalItems(gh: GitHub) {
 
 /**
  * Needs Franchesca: pending and not decided here. Decided here: "saved" until Felix picks it up (a later commit adds a
- * line naming the id, outside the inbox, or the block is resolved / Swify's status changes), then "picked up" for 24 h.
+ * line naming the id to a daily log, the block is resolved, or Swify's status changes), then "picked up" for 24 h.
+ * Only logs count: generated files such as the knowledge graph page repeat every note's text, ids included.
  */
+const LOGS = /^(swify\/)?memory\/log\//;
 async function visibleApprovals(gh: GitHub): Promise<CloudApproval[]> {
   const [{ items }, recs] = await Promise.all([approvalItems(gh), decisions(gh)]);
   const out: CloudApproval[] = [];
@@ -132,7 +140,7 @@ async function visibleApprovals(gh: GitHub): Promise<CloudApproval[]> {
       if (a.status === "pending" && !resolved) out.push(a);
       continue;
     }
-    const pickedUp = resolved || (a.origin === "swify" && a.status !== "pending") || (await gh.added(r.sha, INBOX)).some((l) => l.includes(a.id));
+    const pickedUp = resolved || (a.origin === "swify" && a.status !== "pending") || (await gh.added(r.sha, LOGS)).some((l) => l.includes(a.id));
     if (pickedUp && Date.now() - Date.parse(r.at) > DAY) continue;
     out.push({ ...a, saved: { decision: r.decision, at: r.at, pickedUp } });
   }
@@ -438,7 +446,7 @@ async function health(gh: GitHub, env: Env) {
       return invalid ? { ok: false, reason: `${invalid} job${invalid === 1 ? "" : "s"} in schedules.json could not be read.` } : { ok: true, reason: `${entries.length} job${entries.length === 1 ? "" : "s"}. Felix creates each cloud task at its next turn.` };
     }),
     safe(async () => (env.ICAL_URL ? (await calendar(env, 1), { ok: true, reason: "Calendar link set as a cloud secret." }) : { ok: false, reason: "Add the ICAL_URL secret (docs/cloud-deploy.md, step 4)." })),
-    safe(async () => (await usage(gh), { ok: false, reason: "Estimate from Felix's last backup, shown as est." })),
+    safe(async () => (await usage(gh), { ok: true, reason: "Estimate from Felix's last backup, shown as est." })),
   ]);
   const routine = env.ROUTINE_ID && env.ROUTINE_FIRE_TOKEN;
   return {

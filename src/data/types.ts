@@ -37,6 +37,9 @@ export interface Approval {
   saved?: { decision: "approved" | "rejected"; at: string; pickedUp: boolean };
 }
 
+/** Manual work plus, on the Mac, when GitHub was last checked for new items (and why it failed, if it did). */
+export interface ManualList { items: ManualWork[]; checked?: { at: string; error?: string } }
+
 /** Work only the Mac can do: a ```manual block in Felix's blockers.md (see src/server/parse.ts, toManual). */
 export interface ManualWork {
   id: string;

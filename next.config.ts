@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   // Local-only server: gzip would only buffer the streamed replies and the live-update stream.
   compress: false,
+  // Names the service worker's cache, so each build starts a fresh one (public/sw.js deletes the old).
+  env: { NEXT_PUBLIC_BUILD_ID: Date.now().toString(36) },
   ...(cloud ? { output: "export", pageExtensions: ["tsx"], distDir: ".next-cloud", images: { unoptimized: true } } : {}),
 };
 

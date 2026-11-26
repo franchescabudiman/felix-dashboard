@@ -11,6 +11,7 @@ export interface AccessEnv { ACCESS_TEAM_DOMAIN?: string; ACCESS_AUD?: string; A
 
 type Jwk = JsonWebKey & { kid?: string };
 let keys: { team: string; at: number; keys: Jwk[] } | null = null;
+let lastRefetch = 0; // an unknown key id refetches the keys at most once a minute, so bad tokens cannot flood the team
 
 const b64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
 const json = (s: string) => JSON.parse(new TextDecoder().decode(b64url(s)));
@@ -43,7 +44,10 @@ export async function verifyAccess(req: Request, env: AccessEnv, now = Date.now(
   }
   if (header.alg !== "RS256") throw no();
   let jwk = (await teamKeys(team, false)).find((k) => k.kid === header.kid);
-  if (!jwk) jwk = (await teamKeys(team, true)).find((k) => k.kid === header.kid); // keys rotate
+  if (!jwk && Date.now() - lastRefetch > 60_000) {
+    lastRefetch = Date.now();
+    jwk = (await teamKeys(team, true)).find((k) => k.kid === header.kid); // keys rotate
+  }
   if (!jwk) throw no();
   const key = await crypto.subtle.importKey("jwk", { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: "RS256", ext: true }, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
   const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64url(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));

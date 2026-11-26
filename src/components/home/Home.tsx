@@ -9,6 +9,7 @@ import { Hero } from "./Hero";
 import { InputBar } from "./InputBar";
 
 const STATES: OrbState[] = ["idle", "listening", "thinking", "speaking"];
+const ACTIONS_CONVERSATION = "dashboard-actions";
 const VOICE_DEMO = "What is on my schedule today?";
 
 export function Home() {
@@ -82,6 +83,11 @@ export function Home() {
 
   const send = useCallback(async (text: string, voice = false) => {
     abort.current?.abort();
+    // "Approvals and retries" is a record, not a chat: a message typed while it is open starts a new conversation.
+    if (convoId.current === ACTIONS_CONVERSATION) {
+      convoId.current = `c${Date.now()}`;
+      setMessages([]);
+    }
     const ctl = new AbortController();
     abort.current = ctl;
     setView("chat");
