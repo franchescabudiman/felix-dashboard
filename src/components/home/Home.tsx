@@ -1,0 +1,203 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { conversations } from "@/data";
+import type { Conversation } from "@/data";
+import { Orb, type OrbState } from "@/components/orb/Orb";
+import { ApprovalCard, SubagentsCard, UpNextCard } from "./Cards";
+import { ConversationPanel, type Msg } from "./ConversationPanel";
+import { Hero } from "./Hero";
+import { InputBar } from "./InputBar";
+
+const STATES: OrbState[] = ["idle", "listening", "thinking", "speaking"];
+const VOICE_DEMO = "What is on my schedule today?";
+
+export function Home() {
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<"chat" | "history">("chat");
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [streaming, setStreaming] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [orbState, setOrbState] = useState<OrbState>("idle");
+  const [forced, setForced] = useState<OrbState | null>(null);
+
+  const input = useRef<HTMLInputElement>(null);
+  const panelWrap = useRef<HTMLDivElement>(null);
+  const formWrap = useRef<HTMLDivElement>(null);
+  const level = useRef(0);
+  const abort = useRef<AbortController | null>(null);
+  const micTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const convoId = useRef(`c${Date.now()}`);
+  const sendRef = useRef<(t: string, voice?: boolean) => void>(() => {});
+
+  // ?orb=thinking pins the orb state (used for design review).
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("orb") as OrbState | null;
+    if (q && STATES.includes(q)) setForced(q);
+  }, []);
+
+  // ⌘K / Ctrl+K focuses the input. Esc collapses the conversation.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        input.current?.focus();
+      } else if (e.key === "Escape" && open) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  // Click outside the panel and the input collapses it.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (panelWrap.current?.contains(t) || formWrap.current?.contains(t)) return;
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
+  // Mock voice volume while speaking.
+  useEffect(() => {
+    if (orbState !== "speaking") return;
+    let t = 0;
+    const id = setInterval(() => {
+      t += 0.09;
+      level.current = Math.max(0, Math.min(1, 0.45 + 0.35 * Math.sin(t * 7) + 0.2 * Math.sin(t * 17.3) * Math.random()));
+    }, 60);
+    return () => clearInterval(id);
+  }, [orbState]);
+
+  useEffect(
+    () => () => {
+      abort.current?.abort();
+      if (micTimer.current) clearTimeout(micTimer.current);
+    },
+    [],
+  );
+
+  const send = useCallback(async (text: string, voice = false) => {
+    abort.current?.abort();
+    const ctl = new AbortController();
+    abort.current = ctl;
+    setView("chat");
+    setOpen(true);
+    setStreaming(true);
+    setOrbState("thinking");
+    let reply = "";
+    let failed = false;
+    setMessages((m) => [...m, { role: "user", text }, { role: "felix", text: "" }]);
+    const patch = (text: string, error = false) =>
+      setMessages((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, text, error } : x)));
+    try {
+      for await (const chunk of conversations.ask(text, ctl.signal)) {
+        if (reply === "" && voice) setOrbState("speaking");
+        reply += chunk;
+        patch(reply);
+      }
+    } catch (err) {
+      if ((err as Error).name === "AbortError") return;
+      failed = true;
+      patch("Felix is not connected yet.", true);
+    }
+    setStreaming(false);
+    setOrbState("idle");
+    if (!failed) {
+      setMessages((all) => {
+        const convo: Conversation = {
+          id: convoId.current,
+          title: all.find((x) => x.role === "user")?.text.slice(0, 48) ?? "Conversation",
+          updated: new Date().toISOString(),
+          messages: all.filter((x) => x.text),
+        };
+        void conversations.save(convo).catch(() => {});
+        return all;
+      });
+    }
+  }, []);
+  sendRef.current = send;
+
+  const toggleMic = () => {
+    if (listening) {
+      if (micTimer.current) clearTimeout(micTimer.current);
+      setListening(false);
+      setOrbState("idle");
+      return;
+    }
+    setListening(true);
+    setOrbState("listening");
+    // Demo only: Phase 4 replaces this with local speech-to-text.
+    micTimer.current = setTimeout(() => {
+      setListening(false);
+      sendRef.current(VOICE_DEMO, true);
+    }, 3200);
+  };
+
+  const pick = (c: Conversation) => {
+    convoId.current = c.id;
+    setMessages(c.messages.map((m) => ({ ...m })));
+    setView("chat");
+  };
+
+  const hasConvo = messages.length > 0;
+  const shown = forced ?? orbState;
+
+  return (
+    <div className="mx-auto flex w-full flex-1 flex-col px-[18px] pb-8 md:h-[calc(100dvh-56px)] md:flex-none md:px-8 md:pb-[59px]">
+      <Hero />
+
+      <div className="relative -mx-[18px] mt-2 h-[262px] shrink-0 md:mx-auto md:h-auto md:min-h-[260px] md:w-full md:max-w-[1000px] md:flex-1">
+        <div
+          className="absolute inset-0 origin-[50%_30%]"
+          style={{
+            transform: open ? "translateY(-10%) scale(0.72)" : "none",
+            opacity: open ? 0.85 : 1,
+            transition: "transform 650ms var(--ease-out-expo), opacity 500ms var(--ease-out-expo)",
+          }}
+        >
+          <Orb state={shown} levelRef={level} className="absolute inset-0" />
+        </div>
+        <div ref={panelWrap} className="pointer-events-none absolute inset-x-[18px] bottom-2 top-0 md:inset-x-0 md:bottom-3">
+          <ConversationPanel open={open} view={view} messages={messages} streaming={streaming} onView={setView} onClose={() => setOpen(false)} onPick={pick} />
+        </div>
+      </div>
+
+      <div className="mx-auto w-full max-w-[640px] shrink-0">
+        <div ref={formWrap}>
+          <InputBar
+            ref={input}
+            busy={streaming}
+            listening={listening}
+            onSend={(t) => send(t)}
+            onMic={toggleMic}
+            onHistory={() => {
+              setView("history");
+              setOpen(true);
+            }}
+          />
+        </div>
+        <p className="mt-[9px] text-center text-[12px] text-ink-3">
+          Say “Hey Felix” or press <kbd className="ml-0.5 rounded border border-line-strong px-1.5 py-px font-mono text-[10px] text-ink-2">⌘K</kbd>
+          {hasConvo && !open && (
+            <>
+              <span aria-hidden> · </span>
+              <button type="button" onClick={() => setOpen(true)} className="text-ink-2 underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink">
+                Show conversation
+              </button>
+            </>
+          )}
+        </p>
+      </div>
+
+      <div className="mx-auto mt-[28px] grid w-full max-w-[1060px] shrink-0 grid-cols-1 gap-3.5 md:grid-cols-[1fr_1fr_1.25fr]">
+        <UpNextCard />
+        <ApprovalCard />
+        <SubagentsCard />
+      </div>
+    </div>
+  );
+}
