@@ -1,4 +1,4 @@
-import { makeSource, notWired } from "./source";
+import { getJson, makeSource } from "./source";
 import type { Usage } from "./types";
 
 export interface UsageSource {
@@ -27,7 +27,7 @@ const mock: UsageSource = {
   },
 };
 
-// Phase 3: local Claude Code usage info (no model calls); "est." when not exact.
-const real: UsageSource = { current: notWired("usage.current") };
+// Claude Code's own plan-limit numbers, saved by Felix's status line (no model calls); "est." when stale.
+const real: UsageSource = { current: () => getJson<Usage>("/api/usage") };
 
 export const usage = makeSource<UsageSource>("usage", { mock, real });

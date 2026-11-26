@@ -94,7 +94,7 @@ export function Home() {
     const patch = (text: string, error = false) =>
       setMessages((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, text, error } : x)));
     try {
-      for await (const chunk of conversations.ask(text, ctl.signal)) {
+      for await (const chunk of conversations.ask(text, ctl.signal, convoId.current)) {
         if (reply === "" && voice) setOrbState("speaking");
         reply += chunk;
         patch(reply);
@@ -102,7 +102,7 @@ export function Home() {
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
       failed = true;
-      patch("Felix is not connected yet.", true);
+      patch(reply ? `${reply}\n\n${(err as Error).message}` : (err as Error).message || "Could not reach Felix.", true);
     }
     setStreaming(false);
     setOrbState("idle");

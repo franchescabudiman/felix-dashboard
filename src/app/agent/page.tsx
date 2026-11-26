@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { toHtml } from "@/components/knowledge/note-html";
 import { activity, approvals, schedules, stats, tasks, useSource } from "@/data";
 import type { Approval, Task } from "@/data";
 import { formatAgo, formatClock, formatElapsed } from "@/lib/time";
@@ -21,9 +22,54 @@ const Card = ({ title, corner, children }: { title: string; corner?: React.React
   </section>
 );
 
-function ApprovalBanner({ a }: { a: Approval }) {
+/** Review: the mock's structured review, or the real approval's details_path note. */
+function Review({ a }: { a: Approval }) {
+  const [md, setMd] = useState<string | null | undefined>(undefined);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (a.review) return;
+    approvals.details(a).then(setMd, (e: Error) => setErr(e.message));
+  }, [a]);
+  if (a.review) {
+    return (
+      <dl className="anim-pop mt-4 grid gap-3 border-t border-[#2c2142] pt-4 text-[13px] md:grid-cols-[110px_1fr]">
+        <dt className="text-ink-3">Recipients</dt><dd>{a.review.recipients.join(", ")}</dd>
+        <dt className="text-ink-3">Drafts</dt><dd>{a.review.drafts.join(" · ")}</dd>
+        <dt className="text-ink-3">Attachments</dt><dd>{a.review.attachments.join(" · ")}</dd>
+        <dt className="text-ink-3">Felix recommends</dt><dd>{a.review.recommendation}</dd>
+      </dl>
+    );
+  }
+  return (
+    <div className="anim-pop mt-4 border-t border-[#2c2142] pt-4 text-[13px]">
+      <p className="text-ink-3">
+        Drafted by <span className="font-mono text-[12px] text-ink-2">{a.draftedBy}</span> · {a.project}
+        {a.detailsPath && <> · <span className="font-mono text-[12px]">{a.detailsPath}</span></>}
+      </p>
+      {md === null && !err && <p className="mt-2 text-ink-2">No details file. The summary above is all Felix wrote.</p>}
+      {err && <p className="mt-2 text-ink-3">{err}</p>}
+      {md && <div className="mt-2 max-h-[320px] overflow-y-auto pr-1 leading-relaxed text-ink-2" dangerouslySetInnerHTML={{ __html: toHtml(md) }} />}
+    </div>
+  );
+}
+
+function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (text: string) => void }) {
   const [step, setStep] = useState<"idle" | "review" | "confirm">("idle");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const money = a.amount ? `$${a.amount.toLocaleString("en-US")}` : "";
+  const decide = async (d: "approved" | "rejected") => {
+    setBusy(true);
+    setErr("");
+    try {
+      onSent(`Sent Felix “${await approvals.decide(a.id, d)}”. The reply goes to History.`);
+    } catch (e) {
+      setErr((e as Error).message);
+      setStep("idle");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <section className="rounded-xl border border-[#2c2142] bg-[#100c18] p-[18px]">
       <div className="flex items-baseline justify-between text-[12px]">
@@ -34,35 +80,29 @@ function ApprovalBanner({ a }: { a: Approval }) {
         <div className="min-w-0">
           <h3 className="text-[15px] font-medium">{a.title}</h3>
           <p className="mt-0.5 text-[13px] text-ink-3">{step === "confirm" ? `Will do: ${a.action}` : a.details}</p>
+          {err && <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{err}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {step === "confirm" ? (
             <>
               <button type="button" onClick={() => setStep("idle")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Cancel</button>
-              <button type="button" onClick={() => approvals.decide(a.id, "approved")} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] hover:bg-white">{money ? `Confirm · ${money}` : "Confirm"}</button>
+              <button type="button" disabled={busy} onClick={() => decide("approved")} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] hover:bg-white disabled:opacity-60">{money ? `Confirm · ${money}` : "Confirm"}</button>
             </>
           ) : (
             <>
               <button type="button" aria-expanded={step === "review"} onClick={() => setStep(step === "review" ? "idle" : "review")} className="h-[30px] px-2 text-[13px] text-ink-2 transition-colors hover:text-ink">Review</button>
-              <button type="button" onClick={() => approvals.decide(a.id, "rejected")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Reject</button>
+              <button type="button" disabled={busy} onClick={() => decide("rejected")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover disabled:opacity-60">Reject</button>
               <button type="button" onClick={() => setStep("confirm")} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] hover:bg-white">Approve</button>
             </>
           )}
         </div>
       </div>
-      {step === "review" && a.review && (
-        <dl className="anim-pop mt-4 grid gap-3 border-t border-[#2c2142] pt-4 text-[13px] md:grid-cols-[110px_1fr]">
-          <dt className="text-ink-3">Recipients</dt><dd>{a.review.recipients.join(", ")}</dd>
-          <dt className="text-ink-3">Drafts</dt><dd>{a.review.drafts.join(" · ")}</dd>
-          <dt className="text-ink-3">Attachments</dt><dd>{a.review.attachments.join(" · ")}</dd>
-          <dt className="text-ink-3">Felix recommends</dt><dd>{a.review.recommendation}</dd>
-        </dl>
-      )}
+      {step === "review" && <Review a={a} />}
     </section>
   );
 }
 
-function TaskRow({ t, active, onPick }: { t: Task; active: boolean; onPick: () => void }) {
+function TaskRow({ t, active, onPick, onSent }: { t: Task; active: boolean; onPick: () => void; onSent: (text: string) => void }) {
   const fill = t.step ? t.step.current / t.step.total : t.progress;
   const right =
     t.status === "running" ? (t.step ? `step ${t.step.current} of ${t.step.total}` : formatElapsed(t.elapsedSec ?? 0))
@@ -81,24 +121,29 @@ function TaskRow({ t, active, onPick }: { t: Task; active: boolean; onPick: () =
       </button>
       <span className="shrink-0 text-[12.5px] text-ink-3 tabular">
         {right}
-        {t.status === "failed" && <>failed · <button type="button" onClick={() => tasks.retry(t.id)} className="text-accent-text hover:underline">Retry</button></>}
+        {t.status === "failed" && <>failed · <button type="button" onClick={() => tasks.retry(t.id).then(() => onSent(`Asked Felix to retry “${t.name}”.`), (e: Error) => onSent(e.message))} className="text-accent-text hover:underline">Retry</button></>}
       </span>
     </li>
   );
 }
 
 function Scheduled() {
-  const { data } = useSource(() => schedules.list(), "schedules");
+  const { data, error } = useSource(() => schedules.list(), "schedules");
   const [open, setOpen] = useState(false);
+  const [err, setErr] = useState("");
   const [what, setWhat] = useState("");
   const [freq, setFreq] = useState("Daily");
   const [time, setTime] = useState("07:00");
   const add = async () => {
     if (!what.trim()) return;
-    const [h, m] = time.split(":").map(Number);
-    const d = new Date(); d.setHours(h, m);
-    await schedules.create({ name: what.trim(), task: what.trim(), when: `${freq} · ${formatClock(d)}` });
-    setWhat(""); setOpen(false);
+    const schedule = freq === "Daily" ? `daily ${time}` : freq === "Weekdays" ? `weekdays ${time}` : `weekly ${freq.toLowerCase()} ${time}`;
+    setErr("");
+    try {
+      await schedules.create({ name: what.trim().slice(0, 80), task: what.trim(), schedule });
+      setWhat(""); setOpen(false);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
   };
   const field = "h-8 rounded-lg border border-line-strong bg-input px-2.5 text-[13px] outline-none focus:border-accent-line/70";
   return (
@@ -113,8 +158,11 @@ function Scheduled() {
             <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Time" className={field} />
             <button type="submit" disabled={!what.trim()} className="h-8 rounded-lg bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] disabled:opacity-50">Add</button>
           </div>
+          {err && <p role="alert" className="text-[12.5px] text-st-fail">{err}</p>}
         </form>
       )}
+      {error && <p className="text-[13px] text-ink-3">{error.message}</p>}
+      {data?.length === 0 && !open && <p className="text-[13px] text-ink-3">No scheduled jobs yet.</p>}
       <ul>
         {data?.map((s) => (
           <li key={s.id} className="flex items-baseline justify-between gap-3 border-t border-line py-[9px] text-[13.5px] first:border-t-0">
@@ -133,6 +181,7 @@ export default function AgentPage() {
   const { data: st } = useSource(() => stats.today(), "stats");
   const [tab, setTab] = useState<"Running" | "Queued" | "History">("Running");
   const [picked, setPicked] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
 
   const list = all ?? [];
   const shown = list.filter((t) =>
@@ -148,11 +197,12 @@ export default function AgentPage() {
     <div className="mx-auto w-full max-w-[1143px] flex-1 px-[18px] pb-8 pt-3 md:px-10">
       <h1 className="text-[22px] font-semibold tracking-tight">Agent</h1>
       <p className="mt-0.5 text-[14px] text-ink-2">{all ? `${running} running · ${pending?.length ?? 0} waiting on you` : " "}</p>
-      {error && <p className="mt-6 text-[13px] text-ink-3">Felix is not connected yet. Turn on Demo data in Settings to look around.</p>}
+      {error && <p className="mt-6 text-[13px] text-ink-3">{error.message} Turn on Demo data in Settings to look around.</p>}
+      {notice && <p role="status" className="mt-3 text-[13px] text-accent-text">{notice}</p>}
 
       <div className="mt-5 grid gap-[17px] md:grid-cols-[minmax(0,1fr)_450px]">
         <div className="flex min-w-0 flex-col gap-[17px]">
-          {pending?.map((a) => <ApprovalBanner key={a.id} a={a} />)}
+          {pending?.map((a) => <ApprovalBanner key={a.id} a={a} onSent={setNotice} />)}
           <section className="rounded-xl border border-line bg-card p-[18px]">
             <div role="tablist" className="mb-2 flex gap-1 text-[13px]">
               {(["Running", "Queued", "History"] as const).map((t) => (
@@ -163,7 +213,7 @@ export default function AgentPage() {
               ))}
             </div>
             <ul>
-              {shown.map((t) => <TaskRow key={t.id} t={t} active={t.id === current?.id} onPick={() => setPicked(t.id)} />)}
+              {shown.map((t) => <TaskRow key={t.id} t={t} active={t.id === current?.id} onPick={() => setPicked(t.id)} onSent={setNotice} />)}
             </ul>
             {all && shown.length === 0 && <p className="border-t border-line pt-3 text-[13px] text-ink-3">Nothing here.</p>}
           </section>

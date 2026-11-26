@@ -72,7 +72,7 @@ export function ConversationPanel({ open, view, messages, streaming, onView, onC
           messages.length === 0 ? <p className="text-[13px] text-ink-3">New conversation. Ask below.</p> :
           <ol className="flex flex-col gap-3 text-[14px] leading-relaxed">
             {messages.map((m, i) => (
-              <li key={i} className={m.role === "user" ? "text-ink-3" : m.error ? "text-st-fail" : "text-ink"}>
+              <li key={i} className={`whitespace-pre-line ${m.role === "user" ? "text-ink-3" : m.error ? "text-st-fail" : "text-ink"}`}>
                 {m.text}
                 {m.role === "felix" && streaming && i === messages.length - 1 && (
                   <span aria-hidden className="ml-0.5 inline-block h-[14px] w-[2px] translate-y-[2px] bg-accent-text" style={{ animation: "caret-blink 1s steps(1) infinite" }} />
@@ -92,7 +92,7 @@ export function ConversationPanel({ open, view, messages, streaming, onView, onC
             ))}
           </ul>
         ) : (
-          <p className="text-[13px] text-ink-3">{error ? "History is not connected yet." : "No past conversations yet."}</p>
+          <p className="text-[13px] text-ink-3">{error ? error.message : "No past conversations yet."}</p>
         )}
       </div>
     </section>

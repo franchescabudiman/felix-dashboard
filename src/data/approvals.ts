@@ -1,10 +1,12 @@
-import { emit, makeSource, notWired } from "./source";
+import { emit, getJson, makeSource, modelAlias, postJson } from "./source";
 import type { Approval } from "./types";
 
 export interface ApprovalsSource {
   pending(): Promise<Approval[]>;
-  /** Phase 3: updates the blocker in memory/blockers.md, then tells Felix. */
-  decide(id: string, decision: "approved" | "rejected"): Promise<void>;
+  /** Updates the blocker in memory/blockers.md (Swify's file is never written), then tells Felix. Returns what was sent. */
+  decide(id: string, decision: "approved" | "rejected"): Promise<string>;
+  /** Markdown of the approval's details_path, or null when it has none. */
+  details(a: Approval): Promise<string | null>;
 }
 
 const mockItems: Approval[] = [
@@ -37,13 +39,26 @@ const mock: ApprovalsSource = {
     const item = mockItems.find((a) => a.id === id);
     if (item) item.status = decision;
     emit("approvals");
+    return `${decision === "approved" ? "Approved" : "Rejected"} ${id}`;
+  },
+  async details() {
+    return null;
   },
 };
 
-// Phase 3: parse the YAML blocks in memory/blockers.md (and Swify's).
+// The ```approval blocks in memory/blockers.md and swify/memory/blockers.md.
 const real: ApprovalsSource = {
-  pending: notWired("approvals.pending"),
-  decide: notWired("approvals.decide"),
+  pending: () => getJson<Approval[]>("/api/approvals"),
+  async decide(id, decision) {
+    const r = await postJson<{ sent: string }>("/api/approvals/decide", { id, decision, model: modelAlias() });
+    emit("approvals");
+    emit("conversations");
+    return r.sent;
+  },
+  async details(a) {
+    if (!a.detailsPath) return null;
+    return (await getJson<{ markdown: string }>(`/api/approvals/details?id=${encodeURIComponent(a.id)}`)).markdown;
+  },
 };
 
 export const approvals = makeSource<ApprovalsSource>("approvals", { mock, real });

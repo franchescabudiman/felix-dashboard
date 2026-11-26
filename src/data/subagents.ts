@@ -1,4 +1,5 @@
-import { makeSource, notWired } from "./source";
+import { makeSource } from "./source";
+import { fetchLog } from "./log";
 import type { Subagent } from "./types";
 
 export interface SubagentsSource {
@@ -19,7 +20,11 @@ const mock: SubagentsSource = {
   },
 };
 
-// Phase 3: derived from the Claude Code hook event log (.dashboard/events.jsonl).
-const real: SubagentsSource = { list: notWired("subagents.list") };
+// Derived from the Claude Code hook event log (.dashboard/events.jsonl).
+const real: SubagentsSource = {
+  async list() {
+    return (await fetchLog()).subagents;
+  },
+};
 
 export const subagents = makeSource<SubagentsSource>("subagents", { mock, real });

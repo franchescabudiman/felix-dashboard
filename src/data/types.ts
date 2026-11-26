@@ -7,6 +7,7 @@ export interface CalendarItem {
   start: string;
   /** True for the soonest upcoming item (shown in plum). */
   isNext: boolean;
+  allDay?: boolean;
 }
 
 export interface Approval {
@@ -72,8 +73,10 @@ export interface Schedule {
   /** Human text, e.g. "Daily · 7:00 AM". */
   when: string;
   task: string;
+  /** Spec from schedules.json, e.g. "weekly mon 08:00" (see schedule-spec.ts). */
+  schedule?: string;
 }
-export type NewSchedule = Omit<Schedule, "id">;
+export interface NewSchedule { name: string; task: string; schedule: string }
 
 export const CATEGORIES = ["People", "Projects & businesses", "Memory", "Files & sources", "Ideas & research"] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -124,6 +127,8 @@ export interface Usage {
   weekly: UsageLimit;
   /** True when numbers are estimates rather than read from Claude Code. */
   estimated: boolean;
+  /** ISO time the numbers were read, for the real source. */
+  asOf?: string;
 }
 
 export interface Stats {

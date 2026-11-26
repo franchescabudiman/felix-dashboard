@@ -1,26 +1,55 @@
-# F.E.L.I.X. dashboard (Phase 2)
+# F.E.L.I.X. dashboard (Phase 3)
 
-Personal dashboard that fronts Felix, Franchesca's Claude Code agent. Phase 2 = Agent, Knowledge, Settings and Businesses pages on top of the Phase 1 shell and orb. Knowledge reads Felix's real graph; everything else is demo data until Phase 3. See `BRIEF.md` for the full plan.
+Personal dashboard that fronts Felix, Franchesca's Claude Code agent. Phase 3 adds the local Felix server: every panel now has a real source (approvals, conversation, tasks, subagents, activity, stats, schedules, calendar, usage), and Settings shows each source's health. See `BRIEF.md` for the full plan.
 
 ## How to run
 1. `npm install`
-2. `FELIX_DIR=~/felix npm run dev` (or `npm run build` then `npm run start`), then open http://localhost:3000
-3. `npm run shots` (with the app running) saves Home screenshots to `review/phase1/`.
+2. `FELIX_DIR=~/felix npm run build && FELIX_DIR=~/felix npm run start`, then open http://localhost:3000 (or `npm run dev` while working on it).
+3. Settings -> Demo data off switches every panel to Felix's real data. Each panel can also be switched on its own under Connected sources.
+
+The server listens on 127.0.0.1 only. It is the only part that reads Felix's files or runs Claude Code; the page itself only talks to it.
+
+## Settings the server reads (environment, never the browser)
+- `FELIX_DIR` Felix's folder (default `~/felix`).
+- `FELIX_CLAUDE_BIN` full path to `claude` if it is not on the PATH (also used by tests to point at a fake).
+- `FELIX_ICAL_URL` optional: the private calendar link. Normally you paste it in Settings instead; it is saved to `~/felix/.dashboard/calendar.json` (only you can read it) and never sent to the page.
 
 ## Using it
-- Press Cmd+K (Ctrl+K on Windows/Linux) to jump to the input. Enter sends. Felix's reply streams into a small panel above the input.
-- Esc, or a click outside the panel, collapses it. "Show conversation" in the hint line brings it back. Press the Up arrow in an empty input, or "History" in the panel, to see past conversations.
-- The mic button runs a demo of listening, thinking and speaking. Real voice comes in a later phase.
-- Bell and ring (top right): notifications and the usage popover. "See all" opens Settings.
-- Settings has the Demo data switch. Off = every panel tries its real source, which is not wired yet, so panels say "not connected yet".
+- **Ask:** type on Home and press Enter (Cmd+K jumps to the box). Felix's reply streams in. Each conversation keeps its own Claude Code session, so follow-ups continue it; "New" starts a fresh one; History lists past ones. Sending again or pressing "New" stops a reply that is still running. Only one reply runs at a time.
+- **Approve or reject:** Home's Needs approval card and the Agent page read the approval blocks in `memory/blockers.md` and `swify/memory/blockers.md`. Approve always asks for a second tap that shows exactly what will happen and the amount. It then sets `status: approved` in Felix's file (only that one line changes) and sends Felix "Approved {id}". Swify's file is never edited: for a Swify item Felix gets "Approved {id} (Swify)" and passes it to Swify Manager. Felix's reply appears in History under "Approvals and retries".
+- **Retry** on a failed task asks Felix to run it again.
+- **Scheduled:** "New" adds a job to `~/felix/schedules.json` (name, task, and when: daily, weekdays or one weekday at a time). On the Mac it also loads the job into launchd so it runs as `claude -p` in the Felix folder. Logs go to `~/felix/.dashboard/schedule-<id>.log`.
+- **Up next:** paste your calendar's private iCal link in Settings -> Connected sources -> Calendar link. The next 3 events show on Home, refreshed every 10 minutes.
+- **Usage:** read from Claude Code's own numbers (see `docs/felix-hooks.md`, step 3). Never by asking the model. Numbers older than 15 minutes are marked "est.".
+- **Needs attention** in Settings: the line under the source says what is missing, for example "No event log yet. Add the hooks in docs/felix-hooks.md." or "Add your private calendar link below.".
+
+Panels refresh by themselves when Felix's files change (file watching, no polling).
+
+## Cost rules
+The dashboard only runs Claude Code when you send a message, press Approve, Reject or Retry, or a schedule you made runs. Panels read plain files. Usage comes from a file Claude Code's status line writes.
+
+## Tests
+- `npm test` runs the unit tests (approval rewrite, agent stream with a fake `claude`, event log, schedules, iCal, usage). They never call the real model.
+- Screenshots against fixtures, with the fake `claude`:
+  ```
+  node scripts/phase3-fixture.mjs /tmp/fx
+  (cd test/fixtures && python3 -m http.server 8765 --bind 127.0.0.1) &   # serves calendar.ics
+  TZ=America/Los_Angeles FELIX_DIR=/tmp/fx FELIX_CLAUDE_BIN=$PWD/test/fixtures/fake-claude.mjs npx next start -H 127.0.0.1 -p 3100 &
+  node scripts/phase3-shots.cjs /tmp/fx http://127.0.0.1:3100 http://127.0.0.1:8765/calendar.ics
+  ```
+  Saves to `review/phase3/`. Stop both servers afterwards.
+- `scripts/check-api.sh http://127.0.0.1:3100` checks the security rules (loopback only, same-origin POST for every write, no path escapes). Its first line expects Felix's real `memory/people/me.md`, so it fails against the fixture folder.
+
+## Knowledge (real data)
+The page reads `${FELIX_DIR}/outputs/knowledge-graph/graph.json`, written by `python3 scripts/build-graph.py` in the Felix folder (it also runs with every Felix backup). The note route only serves `.md` files inside `memory/` and `swify/memory/`.
 
 ## Orb tuning (URL options, for testing)
 `?orb=listening|thinking|speaking` pins a state. `?particles=N` forces a count. `?adaptive=0` turns off the automatic slow-down. `?bench=1` also measures GPU time per frame. `window.__orbStats()` in the console prints live numbers.
 
-## Knowledge (real data)
-The page reads `${FELIX_DIR}/outputs/knowledge-graph/graph.json`, written by `python3 scripts/build-graph.py` in the Felix folder (it also runs with every Felix backup). The Next server routes `/api/knowledge/graph` and `/api/knowledge/note` read it (read-only, localhost only). The note route only serves `.md` files inside `memory/` and `swify/memory/`; `scripts/check-api.sh` tests that. If the graph is missing the page says so; Settings -> Demo data switches it to the demo graph.
-
 ## Where things are
-- `src/data/` one module per panel (`calendar`, `approvals`, `subagents`, `tasks`, `activity`, `schedules`, `knowledge`, `usage`, `stats`, plus `conversations` for History). Each has a `mock` and a `real` source behind one interface; `real` throws "not wired yet" until Phase 3.
-- `src/components/orb/` the particle orb. `src/components/shell/` sidebar, tab bar, top bar.
-- Tokens live in `src/app/globals.css`. `FELIX_DIR` (default `~/felix`) is a setting in `src/lib/settings.ts`; nothing from Felix is copied.
+- `src/server/` the local Felix server: `approvals.ts` (blocker blocks, status rewrite), `runner.ts` (Claude Code runs and conversations), `events.ts` (event log), `schedules.ts` and `launchd.ts`, `ical.ts`, `usage.ts`, `watch.ts` (file watchers), `felix-dir.ts` (paths and request checks).
+- `src/app/api/` the routes the page calls. Every route refuses anything that is not from this computer; every write also needs a same-origin JSON POST.
+- `src/data/` one module per panel, each with a `mock` and a `real` source behind one interface.
+- `scripts/schedules-launchd.mjs` (`npm run schedules`) rebuilds the launchd jobs from `schedules.json`; on anything but macOS, or with `-- --dry-run`, it only prints them.
+- `docs/felix-hooks.md` the hook and status-line settings Felix adds to its own settings.
+- `src/components/orb/` the particle orb. `src/components/shell/` sidebar, tab bar, top bar. Tokens live in `src/app/globals.css`.

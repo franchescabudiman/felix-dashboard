@@ -3,7 +3,7 @@ node_modules
 out
 .env*
 !.env.example
-.dashboard/
+/.dashboard/
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store

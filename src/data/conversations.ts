@@ -1,14 +1,13 @@
-import { emit, makeSource, notWired } from "./source";
+import { emit, getJson, makeSource, modelAlias } from "./source";
 import type { Conversation } from "./types";
 
 export interface ConversationsSource {
   history(): Promise<Conversation[]>;
   /**
-   * Streams Felix's reply as text chunks.
-   * Seam for Phase 3: the local server runs `claude -p --output-format stream-json` in FELIX_DIR, so this is literally Felix,
-   * continuing the current conversation. The real source posts to /api/agent/ask (stub returns 501 for now).
+   * Streams Felix's reply as text chunks. The real source posts to /api/agent/ask, where the local server runs
+   * `claude -p --output-format stream-json` in FELIX_DIR, continuing this conversation's own session.
    */
-  ask(message: string, signal?: AbortSignal): AsyncGenerator<string>;
+  ask(message: string, signal?: AbortSignal, conversationId?: string): AsyncGenerator<string>;
   /** Saves a finished exchange to History. */
   save(c: Conversation): Promise<void>;
 }
@@ -80,21 +79,38 @@ const mock: ConversationsSource = {
   },
 };
 
-async function* askReal(message: string, signal?: AbortSignal): AsyncGenerator<string> {
-  const res = await fetch("/api/agent/ask", { method: "POST", body: JSON.stringify({ message }), signal });
-  if (!res.ok || !res.body) throw new Error("conversations.ask: not wired yet");
+/** Reads the server's NDJSON stream: {"t":"text","v"} chunks, then {"t":"done"}, or {"t":"error","v"}. */
+async function* askReal(message: string, signal?: AbortSignal, conversationId = "default"): AsyncGenerator<string> {
+  const res = await fetch("/api/agent/ask", {
+    method: "POST", headers: { "content-type": "application/json" }, signal,
+    body: JSON.stringify({ message, conversationId, model: modelAlias() }),
+  });
+  if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error ?? "Could not reach Felix.");
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return;
-    yield value;
+    if (done) break;
+    buf += value;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const c = JSON.parse(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+      if (c.t === "text") yield c.v;
+      else if (c.t === "error") throw new Error(c.v);
+      else if (c.t === "done") return;
+    }
   }
+  throw new Error("The connection to Felix closed early.");
 }
 
 const real: ConversationsSource = {
-  history: notWired("conversations.history"),
+  history: () => getJson<Conversation[]>("/api/agent/history"),
   ask: askReal,
-  save: notWired("conversations.save"),
+  // The server saves each exchange itself; just refresh History.
+  async save() {
+    emit("conversations");
+  },
 };
 
 export const conversations = makeSource<ConversationsSource>("conversations", { mock, real });

@@ -1,9 +1,10 @@
-import { emit, makeSource, notWired } from "./source";
+import { emit, getJson, makeSource, postJson } from "./source";
+import { parseSchedule } from "./schedule-spec";
 import type { NewSchedule, Schedule } from "./types";
 
 export interface SchedulesSource {
   list(): Promise<Schedule[]>;
-  /** Phase 3: edits schedules.json in the Felix folder and reloads launchd. */
+  /** Adds a job to schedules.json in the Felix folder and reloads launchd (macOS). */
   create(s: NewSchedule): Promise<Schedule>;
 }
 
@@ -19,13 +20,20 @@ const mock: SchedulesSource = {
     return live;
   },
   async create(s) {
-    const created = { ...s, id: `sc${Date.now()}` };
+    const created = { ...s, id: `sc${Date.now()}`, when: parseSchedule(s.schedule).when };
     live = [...live, created];
     emit("schedules");
     return created;
   },
 };
 
-const real: SchedulesSource = { list: notWired("schedules.list"), create: notWired("schedules.create") };
+const real: SchedulesSource = {
+  list: () => getJson<Schedule[]>("/api/schedules"),
+  async create(s) {
+    const r = await postJson<{ schedule: Schedule }>("/api/schedules", { name: s.name, prompt: s.task, schedule: s.schedule });
+    emit("schedules");
+    return r.schedule;
+  },
+};
 
 export const schedules = makeSource<SchedulesSource>("schedules", { mock, real });

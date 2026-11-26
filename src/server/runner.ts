@@ -1,0 +1,217 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { felixDir, httpError, readDash, writeDash } from "./felix-dir.ts";
+
+/**
+ * The only place the dashboard talks to Felix: runs Claude Code headless in FELIX_DIR, one run at a time,
+ * continuing the dashboard conversation's own session. The message goes in on stdin (never a shell, never argv).
+ */
+
+export interface StoredConversation {
+  id: string;
+  title: string;
+  updated: string;
+  sessionId?: string;
+  messages: { role: "user" | "felix"; text: string }[];
+}
+export type Chunk = { t: "text"; v: string } | { t: "error"; v: string } | { t: "done" };
+
+const STORE = "conversations.json";
+const KEEP = 50;
+const MAX_RUN_MS = 30 * 60_000;
+export const MODELS = ["opus", "sonnet", "haiku"];
+/** Approvals and retries go to this conversation, so Felix keeps their context and History shows the replies. */
+export const ACTIONS_ID = "dashboard-actions";
+
+export const claudeBin = () => process.env.FELIX_CLAUDE_BIN || "claude";
+
+/** Same permission mode Felix already uses for headless Swify runs (scripts/swify-run.sh). */
+export function claudeArgs(o: { resume?: string; model?: string }): string[] {
+  const a = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "auto"];
+  if (o.resume) a.push("--resume", o.resume);
+  if (o.model) a.push("--model", o.model);
+  return a;
+}
+
+export interface ParseState { text: string; sawDelta: boolean; sessionId?: string; error?: string }
+
+/** One stream-json line -> the reply text it adds (main agent only; subagent output has a parent_tool_use_id). */
+export function readLine(line: string, s: ParseState): string {
+  let m: Record<string, any>;
+  try {
+    m = JSON.parse(line);
+  } catch {
+    return "";
+  }
+  if (typeof m.session_id === "string") s.sessionId = m.session_id;
+  if (m.parent_tool_use_id) return "";
+  let add = "";
+  if (m.type === "stream_event") {
+    const e = m.event ?? {};
+    if (e.type === "content_block_start" && e.content_block?.type === "text" && s.text && !s.text.endsWith("\n")) add = "\n\n";
+    if (e.type === "content_block_delta" && e.delta?.type === "text_delta") {
+      s.sawDelta = true;
+      add += e.delta.text ?? "";
+    }
+  } else if (m.type === "assistant" && !s.sawDelta) {
+    const t = (m.message?.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
+    if (t) add = (s.text ? "\n\n" : "") + t;
+  } else if (m.type === "result") {
+    if (m.is_error || m.subtype !== "success") s.error = `Felix stopped: ${typeof m.result === "string" && m.result ? m.result : m.subtype ?? "unknown error"}`;
+    else if (!s.text && typeof m.result === "string") add = m.result;
+  }
+  s.text += add;
+  return add;
+}
+
+export interface Run {
+  subscribe(fn: (c: Chunk) => void): () => void;
+  abort(): void;
+  exited: Promise<void>;
+}
+
+interface Slot { run?: Run; aborting: boolean; exited: Promise<void> }
+let current: Slot | null = null;
+
+export const isBusy = () => current !== null;
+
+/**
+ * Reserves the runner. Throws 409 when Felix is still replying. A run that is being stopped (the user hit New or
+ * sent again) gets up to 5 s to exit first. Call `start` once, or `release` if you end up not running.
+ */
+export async function reserve() {
+  if (current?.aborting) await Promise.race([current.exited, new Promise((r) => setTimeout(r, 5000))]);
+  if (current) throw httpError(409, "Felix is still working on the last message. Try again when it finishes.");
+  const slot: Slot = { aborting: false, exited: Promise.resolve() };
+  current = slot;
+  return {
+    start: (o: { message: string; conversationId: string; model?: string; title?: string }) => startRun(slot, o),
+    release: () => {
+      if (current === slot && !slot.run) current = null;
+    },
+  };
+}
+
+async function loadStore() {
+  return readDash<StoredConversation[]>(STORE, []);
+}
+
+export async function history() {
+  return (await loadStore()).map(({ sessionId: _s, ...c }) => c);
+}
+
+async function startRun(slot: Slot, o: { message: string; conversationId: string; model?: string; title?: string }): Promise<Run> {
+  let store: StoredConversation[];
+  try {
+    store = await loadStore();
+  } catch {
+    store = [];
+  }
+  const prev = store.find((c) => c.id === o.conversationId);
+  const env = { ...process.env };
+  delete env.CLAUDECODE; // the dashboard may itself be started from a Claude Code shell
+  const chunks: Chunk[] = [];
+  const subs = new Set<(c: Chunk) => void>();
+  const push = (c: Chunk) => {
+    chunks.push(c);
+    subs.forEach((f) => f(c));
+  };
+  const state: ParseState = { text: "", sawDelta: false };
+  let child: ChildProcess;
+  let finished = false;
+  let resolveExit!: () => void;
+  slot.exited = new Promise((r) => (resolveExit = r));
+
+  const finish = async (error?: string) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    if (state.text && !error && state.error) error = state.error;
+    if (!state.text && !error) error = state.error ?? "Felix finished without a reply.";
+    try {
+      const all = await loadStore().catch(() => store);
+      const c = all.find((x) => x.id === o.conversationId) ?? { id: o.conversationId, title: o.title ?? o.message.slice(0, 48), updated: "", messages: [] };
+      c.messages.push({ role: "user", text: o.message });
+      if (state.text) c.messages.push({ role: "felix", text: state.text + (slot.aborting ? " (stopped)" : "") });
+      c.updated = new Date().toISOString();
+      if (state.sessionId) c.sessionId = state.sessionId;
+      await writeDash(STORE, [c, ...all.filter((x) => x.id !== c.id)].slice(0, KEEP));
+    } catch {
+      /* History is a convenience; the reply already streamed */
+    }
+    if (error && !slot.aborting) push({ t: "error", v: error });
+    push({ t: "done" });
+    if (current === slot) current = null;
+    resolveExit();
+  };
+
+  const kill = () => {
+    if (!child?.pid || child.exitCode !== null) return;
+    try {
+      process.kill(-child.pid, "SIGTERM"); // whole process group: Claude Code plus any tool it started
+    } catch {
+      child.kill("SIGTERM");
+    }
+    setTimeout(() => {
+      try {
+        if (child.exitCode === null) process.kill(-child.pid!, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }, 3000).unref();
+  };
+  const timer = setTimeout(() => {
+    slot.aborting = true;
+    push({ t: "error", v: "Felix took longer than 30 minutes, so the run was stopped." });
+    kill();
+  }, MAX_RUN_MS);
+
+  child = spawn(/*turbopackIgnore: true*/ claudeBin(), claudeArgs({ resume: prev?.sessionId, model: o.model }), {
+    cwd: felixDir(), env, stdio: ["pipe", "pipe", "ignore"], detached: true,
+  });
+  child.on("error", () => finish("Could not start Claude Code. Check that it is installed, or set FELIX_CLAUDE_BIN."));
+  child.stdin!.on("error", () => {});
+  child.stdin!.end(o.message);
+  let buf = "";
+  child.stdout!.setEncoding("utf8");
+  child.stdout!.on("data", (d: string) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const add = readLine(buf.slice(0, i), state);
+      buf = buf.slice(i + 1);
+      if (add) push({ t: "text", v: add });
+    }
+  });
+  child.on("close", (code) => {
+    if (buf) {
+      const add = readLine(buf, state);
+      if (add) push({ t: "text", v: add });
+    }
+    void finish(code === 0 || slot.aborting ? undefined : state.error ?? `Claude Code exited with code ${code}.`);
+  });
+
+  const run: Run = {
+    subscribe(fn) {
+      chunks.forEach(fn);
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+    abort() {
+      if (finished) return;
+      slot.aborting = true;
+      kill();
+    },
+    exited: slot.exited,
+  };
+  slot.run = run;
+  return run;
+}
+
+/** Reserves the runner for a short message in the actions conversation (approvals, retries); the reply is not awaited. */
+export async function reserveActions(model?: string) {
+  const r = await reserve();
+  return {
+    send: async (message: string) => void (await r.start({ message, conversationId: ACTIONS_ID, model, title: "Approvals and retries" })),
+    release: r.release,
+  };
+}

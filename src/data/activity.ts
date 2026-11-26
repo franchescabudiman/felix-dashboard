@@ -1,4 +1,5 @@
-import { makeSource, notWired } from "./source";
+import { makeSource } from "./source";
+import { fetchLog } from "./log";
 import type { ActivityEntry } from "./types";
 import { todayAt } from "@/lib/time";
 
@@ -31,7 +32,10 @@ const mock: ActivitySource = {
   },
 };
 
-// Phase 3: from the hook event log.
-const real: ActivitySource = { forTask: notWired("activity.forTask") };
+const real: ActivitySource = {
+  async forTask(taskId) {
+    return (await fetchLog()).activity[taskId] ?? [];
+  },
+};
 
 export const activity = makeSource<ActivitySource>("activity", { mock, real });

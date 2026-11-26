@@ -1,4 +1,4 @@
-import { makeSource, notWired } from "./source";
+import { getJson, makeSource } from "./source";
 import type { CalendarItem } from "./types";
 import { todayAt } from "@/lib/time";
 
@@ -18,7 +18,13 @@ const mock: CalendarSource = {
   },
 };
 
-// Phase 3: private read-only iCal link, parsed by the local server.
-const real: CalendarSource = { upNext: notWired("calendar.upNext") };
+// Private read-only iCal link, fetched and parsed by the local server (the link never reaches the browser).
+const real: CalendarSource = {
+  async upNext(limit = 3) {
+    const r = await getJson<{ setup: boolean; items: CalendarItem[] }>(`/api/calendar?limit=${limit}`);
+    if (r.setup) throw Object.assign(new Error("Add your calendar link in Settings."), { href: "/settings#calendar" });
+    return r.items;
+  },
+};
 
 export const calendar = makeSource<CalendarSource>("calendar", { mock, real });

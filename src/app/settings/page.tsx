@@ -3,7 +3,46 @@ import { useEffect, useState } from "react";
 import { Row } from "@/components/shell/UsageRing";
 import { Section, Select, SettingRow, Toggle } from "@/components/ui";
 import { usage, useSource } from "@/data";
+import { postJson } from "@/data/source";
+import { formatClock } from "@/lib/time";
 import { PANELS, updateSettings, useDemoActive, useSettings, type Panel } from "@/lib/settings";
+
+type Health = { ok: boolean; reason: string };
+interface HealthReport { dir: string; ok: boolean; sources?: Partial<Record<Panel, Health>> }
+
+/** Paste the private iCal link. It is saved on this computer only and never shown again. */
+function CalendarLink({ health, onSaved }: { health?: Health; onSaved: () => void }) {
+  const [url, setUrl] = useState("");
+  const [msg, setMsg] = useState("");
+  const save = async () => {
+    setMsg("");
+    try {
+      await postJson("/api/calendar/link", { url });
+      setUrl("");
+      setMsg("Saved.");
+      onSaved();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+  return (
+    <div id="calendar" className="scroll-mt-20 border-b border-line py-3 text-[14px]">
+      <div className="flex items-center justify-between gap-4">
+        <span className="min-w-0">
+          Calendar link
+          <span className="mt-0.5 block text-[12px] text-ink-3">{health?.reason ?? "Checking…"}</span>
+        </span>
+        {health && <Dot ok={health.ok} />}
+      </div>
+      <form onSubmit={(e) => { e.preventDefault(); void save(); }} className="mt-2.5 flex gap-2">
+        <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Private iCal address (https://… or webcal://…)" aria-label="Private calendar link" autoComplete="off" spellCheck={false}
+          className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-input px-2.5 text-[13px] outline-none focus:border-accent-line/70" />
+        <button type="submit" disabled={!url.trim()} className="h-8 shrink-0 rounded-lg bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] disabled:opacity-50">Save</button>
+      </form>
+      {msg && <p role="status" className="mt-1.5 text-[12px] text-ink-3">{msg}</p>}
+    </div>
+  );
+}
 
 const Dot = ({ ok }: { ok: boolean }) => (
   <span className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-2">
@@ -16,9 +55,11 @@ export default function Settings() {
   const s = useSettings();
   const demo = useDemoActive();
   const demoOn = PANELS.some((p) => p !== "knowledge" && !s.live.includes(p));
-  const { data: u } = useSource(() => usage.current(), "usage");
-  const [folder, setFolder] = useState<{ dir: string; ok: boolean } | null>(null);
-  useEffect(() => { fetch("/api/health").then((r) => r.json()).then(setFolder).catch(() => setFolder({ dir: "unknown", ok: false })); }, []);
+  const { data: u, error: uErr } = useSource(() => usage.current(), "usage");
+  const [folder, setFolder] = useState<HealthReport | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { fetch("/api/health").then((r) => r.json()).then(setFolder).catch(() => setFolder({ dir: "unknown", ok: false })); }, [tick]);
+  const health = folder?.sources;
   const setLive = (p: Panel, on: boolean) => updateSettings({ live: on ? [...s.live, p] : s.live.filter((x) => x !== p) });
 
   return (
@@ -37,18 +78,25 @@ export default function Settings() {
         </Section>
 
         <Section title="Model">
-          <SettingRow label="Felix runs on" hint="Applies when Felix is connected."><Select label="Model" value={s.model} options={["Opus", "Sonnet", "Haiku"]} onChange={(v) => updateSettings({ model: v })} /></SettingRow>
+          <SettingRow label="Felix runs on" hint="Used for messages, approvals and retries sent from here."><Select label="Model" value={s.model} options={["Opus", "Sonnet", "Haiku"]} onChange={(v) => updateSettings({ model: v })} /></SettingRow>
         </Section>
 
         <Section title="Connected sources">
           <SettingRow label="Felix folder" hint={folder ? `${folder.dir} (set with FELIX_DIR)` : " "}>{folder === null ? null : <Dot ok={folder.ok} />}</SettingRow>
-          <SettingRow label="Calendar link" hint="Private link, set up in a later phase"><Dot ok={false} /></SettingRow>
+          <CalendarLink health={health?.calendar} onSaved={() => setTick((t) => t + 1)} />
           <SettingRow label="Tailscale" hint="Phone access, set up in a later phase"><Dot ok={false} /></SettingRow>
-          {PANELS.map((p) => (
-            <SettingRow key={p} label={p.charAt(0).toUpperCase() + p.slice(1)} hint={s.live.includes(p) ? "Reading real data" : "Showing demo data"}>
-              <Toggle label={`${p} live`} on={s.live.includes(p)} onChange={(v) => setLive(p, v)} />
-            </SettingRow>
-          ))}
+          {PANELS.map((p) => {
+            const live = s.live.includes(p);
+            const h = health?.[p];
+            return (
+              <SettingRow key={p} label={p.charAt(0).toUpperCase() + p.slice(1)} hint={live ? h?.reason ?? "Reading real data" : "Showing demo data"}>
+                <span className="flex items-center gap-4">
+                  {live && h && <Dot ok={h.ok} />}
+                  <Toggle label={`${p} live`} on={live} onChange={(v) => setLive(p, v)} />
+                </span>
+              </SettingRow>
+            );
+          })}
         </Section>
 
         <Section id="usage" title="Usage">
@@ -57,11 +105,15 @@ export default function Settings() {
               <Row limit={u.fiveHour} color="var(--color-blue-bar)" estimated={u.estimated} />
               <Row limit={u.weekly} color="var(--color-plum-bar)" estimated={u.estimated} />
               <p className="text-[12px] text-ink-3">
-                {s.live.includes("usage") ? `Plan ${u.plan}. Read from Claude Code, never by asking the model.` : "Demo numbers. The real source comes in Phase 3."}
+                {s.live.includes("usage")
+                  ? `Read from Claude Code's status line${u.asOf ? ` at ${formatClock(new Date(u.asOf))}` : ""}, never by asking the model.${u.estimated ? " Marked est. because the numbers are older than 15 minutes or a limit has reset since." : ""}`
+                  : "Demo numbers. Switch Usage to live above for Claude Code's own numbers."}
               </p>
             </div>
           ) : (
-            <p className="pb-4 pt-2 text-[13px] text-ink-3">Usage is not connected yet.</p>
+            <p className="pb-4 pt-2 text-[13px] text-ink-3">
+              {uErr ? `${uErr.message} Claude Code shares exact plan limits only with its status line, so there is no exact number until then.` : "Loading…"}
+            </p>
           )}
         </Section>
 

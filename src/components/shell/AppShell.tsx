@@ -1,6 +1,7 @@
 "use client";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { startLive } from "@/data/live";
 import { NAV, isActive } from "./nav";
 import { NotificationsBell } from "./NotificationsBell";
 import { Sidebar } from "./Sidebar";
@@ -10,6 +11,7 @@ import { UsageRing } from "./UsageRing";
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const title = NAV.find((n) => isActive(n.href, pathname))?.label ?? "Felix";
+  useEffect(() => startLive(), []);
 
   return (
     <div className="min-h-dvh">

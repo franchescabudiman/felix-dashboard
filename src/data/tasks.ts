@@ -1,10 +1,11 @@
-import { emit, makeSource, notWired } from "./source";
+import { emit, makeSource, modelAlias, postJson } from "./source";
+import { fetchLog } from "./log";
 import type { Task } from "./types";
 import { todayAt } from "@/lib/time";
 
 export interface TasksSource {
   list(): Promise<Task[]>;
-  /** Phase 3: sends Felix "Retry {id}". */
+  /** Tells Felix to run the failed task again. */
   retry(id: string): Promise<void>;
 }
 
@@ -40,6 +41,14 @@ const mock: TasksSource = {
   },
 };
 
-const real: TasksSource = { list: notWired("tasks.list"), retry: notWired("tasks.retry") };
+const real: TasksSource = {
+  async list() {
+    return (await fetchLog()).tasks;
+  },
+  async retry(id) {
+    await postJson("/api/tasks/retry", { id, model: modelAlias() });
+    emit("conversations");
+  },
+};
 
 export const tasks = makeSource<TasksSource>("tasks", { mock, real });

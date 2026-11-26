@@ -18,6 +18,9 @@ function Card({ title, corner, children, className = "" }: { title: string; corn
 }
 
 const Quiet = ({ children }: { children: ReactNode }) => <p className="text-[13px] text-ink-3">{children}</p>;
+/** A real source's plain-English error, linked when it says where to fix it. */
+const Problem = ({ error }: { error: Error & { href?: string } }) =>
+  error.href ? <Quiet><Link href={error.href} className="underline decoration-line-strong underline-offset-4 hover:text-ink">{error.message}</Link></Quiet> : <Quiet>{error.message}</Quiet>;
 
 export function UpNextCard() {
   const { data, error } = useSource(() => calendar.upNext(3), "calendar");
@@ -28,7 +31,7 @@ export function UpNextCard() {
           {data.map((c) => (
             <li key={c.id} className="grid grid-cols-[72px_1fr] items-baseline text-[13.5px]">
               <time dateTime={c.start} className={`tabular ${c.isNext ? "text-plum-bar" : "text-ink-3"}`}>
-                {formatClock(new Date(c.start))}
+                {c.allDay ? "All day" : formatClock(new Date(c.start))}
               </time>
               <span className={c.isNext ? "text-ink" : "text-ink-2"}>{c.title}</span>
             </li>
@@ -37,7 +40,7 @@ export function UpNextCard() {
       ) : data ? (
         <Quiet>Nothing coming up.</Quiet>
       ) : error ? (
-        <Quiet>Calendar is not connected yet.</Quiet>
+        <Problem error={error} />
       ) : null}
     </Card>
   );
@@ -47,13 +50,16 @@ export function ApprovalCard() {
   const { data, error } = useSource(() => approvals.pending(), "approvals");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
   const top = data?.[0];
 
   const decide = async () => {
     if (!top) return;
     setBusy(true);
     try {
-      await approvals.decide(top.id, "approved");
+      setNote(`Sent Felix “${await approvals.decide(top.id, "approved")}”.`);
+    } catch (e) {
+      setNote((e as Error).message);
     } finally {
       setBusy(false);
       setConfirming(false);
@@ -79,6 +85,7 @@ export function ApprovalCard() {
           <>
             <h3 className="-mt-1 text-[13.5px] font-normal leading-snug">{top.title}</h3>
             <p className="mt-1 text-[12.5px] text-ink-3">{top.summary}</p>
+            {note && <p role="status" className="mt-1 text-[12.5px] text-accent-text">{note}</p>}
             <div className="mt-3 flex gap-2">
               <button type="button" onClick={() => setConfirming(true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white">
                 Approve
@@ -90,9 +97,9 @@ export function ApprovalCard() {
           </>
         )
       ) : data ? (
-        <Quiet>Nothing waiting on you.</Quiet>
+        <Quiet>{note || "Nothing waiting on you."}</Quiet>
       ) : error ? (
-        <Quiet>Approvals are not connected yet.</Quiet>
+        <Problem error={error} />
       ) : null}
     </Card>
   );
@@ -127,7 +134,7 @@ export function SubagentsCard() {
       ) : data ? (
         <Quiet>No agents running.</Quiet>
       ) : error ? (
-        <Quiet>Subagents are not connected yet.</Quiet>
+        <Problem error={error} />
       ) : null}
     </Card>
   );

@@ -1,0 +1,34 @@
+{"ts":"2026-11-25T22:00:00.000Z","event":"request","session":"s-old","project":"felix"}
+{"ts":"2026-11-25T22:00:04.000Z","event":"subagent_started","session":"s-old","project":"felix","id":"toolu_Z","agent":"ops","task":"Tidy memory notes","background":false}
+{"ts":"2026-11-25T22:00:05.000Z","event":"subagent_linked","session":"s-old","project":"felix","agent_id":"aZ","agent":"ops"}
+{"ts":"2026-11-25T22:04:00.000Z","event":"subagent_finished","session":"s-old","project":"felix","id":"toolu_Z","agent_id":"aZ","status":"done","duration_ms":236000}
+{"ts":"2026-11-25T22:05:00.000Z","event":"session_ended","session":"s-old","project":"felix","reason":"other"}
+{"ts":"2026-11-26T09:00:00.000Z","event":"subagent_started","session":"s-x","project":"felix","id":"toolu_Y","agent":"analyst","task":"Weekly P&L summary","background":false}
+{"ts":"2026-11-26T09:30:00.000Z","event":"session_ended","session":"s-x","project":"felix","reason":"other"}
+{"ts":"2026-11-26T10:00:00.000Z","event":"request","session":"s-main","project":"felix"}
+{"ts":"2026-11-26T10:00:05.000Z","event":"subagent_started","session":"s-main","project":"felix","id":"toolu_A","agent":"researcher","task":"Compare AI chip roadmaps","background":false}
+{"ts":"2026-11-26T10:00:06.000Z","event":"subagent_linked","session":"s-main","project":"felix","agent_id":"aA","agent":"researcher"}
+{"ts":"2026-11-26T10:00:30.000Z","event":"step","session":"s-main","project":"felix","agent_id":"aA","tool":"WebSearch","text":"WebSearch"}
+{"ts":"2026-11-26T10:01:10.000Z","event":"step","session":"s-main","project":"felix","agent_id":"aA","tool":"WebFetch","text":"WebFetch"}
+{"ts":"2026-11-26T10:03:00.000Z","event":"step","session":"s-main","project":"felix","agent_id":"aA","tool":"Write","text":"Write: chip-roadmaps.md"}
+{"ts":"2026-11-26T10:03:05.000Z","event":"subagent_stopped","session":"s-main","project":"felix","agent_id":"aA","agent":"researcher"}
+{"ts":"2026-11-26T10:03:06.000Z","event":"subagent_finished","session":"s-main","project":"felix","id":"toolu_A","agent_id":"aA","status":"done","duration_ms":180000}
+{"ts":"2026-11-26T10:04:00.000Z","event":"subagent_started","session":"s-main","project":"felix","id":"toolu_B","agent":"reviewer","task":"Review the chip comparison","background":false}
+{"ts":"2026-11-26T10:04:01.000Z","event":"subagent_linked","session":"s-main","project":"felix","agent_id":"aB","agent":"reviewer"}
+{"ts":"2026-11-26T10:05:00.000Z","event":"step","session":"s-main","project":"felix","agent_id":"aB","tool":"Read","text":"Read: chip-roadmaps.md"}
+{"ts":"2026-11-26T10:06:00.000Z","event":"subagent_finished","session":"s-main","project":"felix","id":"toolu_B","agent_id":"aB","status":"done","duration_ms":120000}
+{"ts":"2026-11-26T11:00:00.000Z","event":"request","session":"s-main","project":"felix"}
+{"ts":"2026-11-26T11:00:10.000Z","event":"subagent_started","session":"s-main","project":"felix","id":"toolu_C","agent":"builder","task":"Fix booking form validation","background":false}
+{"ts":"2026-11-26T11:00:11.000Z","event":"subagent_linked","session":"s-main","project":"felix","agent_id":"aC","agent":"builder"}
+{"ts":"2026-11-26T11:02:00.000Z","event":"step","session":"s-main","project":"felix","agent_id":"aC","tool":"Bash","text":"Bash: Run test suite"}
+{"ts":"2026-11-26T11:10:00.000Z","event":"subagent_started","session":"s-main","project":"felix","id":"toolu_D","agent":"researcher","task":"Scrape supplier prices","background":false}
+{"ts":"2026-11-26T11:10:01.000Z","event":"subagent_linked","session":"s-main","project":"felix","agent_id":"aD","agent":"researcher"}
+{"ts":"2026-11-26T11:11:00.000Z","event":"step","session":"s-main","project":"felix","agent_id":"aD","tool":"WebFetch","text":"WebFetch"}
+{"ts":"2026-11-26T11:12:00.000Z","event":"subagent_finished","session":"s-main","project":"felix","id":"toolu_D","status":"failed"}
+{"ts":"2026-11-26T11:20:00.000Z","event":"approval_requested","session":"s-main","project":"felix","ids":["B-20261126-dec-invoices"]}
+{"torn":
+{"ts":"2026-11-26T11:30:00.000Z","event":"subagent_started","session":"s-main","project":"felix","id":"toolu_E","agent":"writer","task":"Draft 2 client replies","background":true}
+{"ts":"2026-11-26T11:30:01.000Z","event":"subagent_linked","session":"s-main","project":"felix","agent_id":"aE","agent":"writer"}
+{"ts":"2026-11-26T11:30:02.000Z","event":"subagent_backgrounded","session":"s-main","project":"felix","id":"toolu_E","agent_id":"aE"}
+{"ts":"2026-11-26T11:31:00.000Z","event":"step","session":"s-main","project":"felix","agent_id":"aE","tool":"Write","text":"Write: replies.md"}
+{"ts":"2026-11-26T11:40:00.000Z","event":"approval_decided","id":"B-20261124-older","decision":"approved","project":"felix"}

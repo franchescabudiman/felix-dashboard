@@ -1,4 +1,5 @@
-import { makeSource, notWired } from "./source";
+import { makeSource } from "./source";
+import { fetchLog } from "./log";
 import type { Stats } from "./types";
 
 export interface StatsSource {
@@ -11,7 +12,11 @@ const mock: StatsSource = {
   },
 };
 
-// Phase 3: computed from the event log and daily logs.
-const real: StatsSource = { today: notWired("stats.today") };
+// Computed from the event log: tasks finished today, approvals decided today, minutes of agent work today (est.).
+const real: StatsSource = {
+  async today() {
+    return (await fetchLog()).stats;
+  },
+};
 
 export const stats = makeSource<StatsSource>("stats", { mock, real });

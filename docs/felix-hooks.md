@@ -1,0 +1,87 @@
+# Felix changes for the dashboard (for Felix to apply)
+
+The dashboard never edits Felix's settings itself. Felix applies the snippets below. All hooks run one small script,
+`scripts/dashboard-event.js` in the Felix folder (Node, no dependencies, no tokens). It appends one line per event to
+`<felix>/.dashboard/events.jsonl` (already in Felix's `.gitignore`), prints nothing and always exits 0, so it can never
+block or slow Felix. It never logs prompt text, briefs, commands or file contents: only agent names, the short task
+description Felix gives each subagent, tool names, file names and approval ids.
+
+Hook names and payloads were checked against the Claude Code hooks reference (code.claude.com/docs/en/hooks) for
+Claude Code 2.1.x. The tool that starts subagents is called `Agent`.
+
+| Dashboard event | Claude Code hook |
+|---|---|
+| request received | `UserPromptSubmit` |
+| subagent started (name, task) | `PreToolUse` on `Agent` (`subagent_type`, `description`) plus `SubagentStart` (links the run to its `agent_id`) |
+| step done | `PostToolUse` inside a subagent (has `agent_id`) |
+| subagent finished (status, duration) | `PostToolUse` on `Agent` (`totalDurationMs`), `PostToolUseFailure` on `Agent` (failed), `SubagentStop` (background agents) |
+| approval requested | `PostToolUse` on `Edit`/`Write`/`MultiEdit` of a `blockers.md` that adds an ```approval block |
+| session ended | `SessionEnd` |
+
+## 1. Felix: `~/felix/.claude/settings.json`
+
+Merge this into the existing `"hooks"` object. Keep the two existing backup hooks: `SessionEnd` gets a second entry,
+it does not replace the first.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Agent", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "Agent", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
+    ],
+    "SubagentStart": [
+      { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
+    ],
+    "SubagentStop": [
+      { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/backup.sh\"", "timeout": 90 } ] },
+      { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
+    ]
+  }
+}
+```
+
+The existing `Stop` hook (backup) stays exactly as it is.
+
+## 2. Swify: `~/felix/swify/.claude/settings.json` (Swify Manager applies it)
+
+Same hooks, pointing one folder up. Events land in the same `~/felix/.dashboard/events.jsonl`, tagged `"project":"swify"`.
+In every command above, replace `$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js` with
+`$CLAUDE_PROJECT_DIR/../scripts/dashboard-event.js`, and keep Swify's own existing hooks.
+
+## 3. Usage numbers (optional, recommended): status line
+
+Claude Code gives its exact plan limits (5-hour and weekly percentages and reset times, Pro and Max plans only) to the
+status line, and nowhere else on disk. With this setting, the same script saves them to `.dashboard/usage.json` each
+time the status line refreshes and prints a short line such as `Opus · 5h 23% · 7d 41%`. It replaces any status line
+Felix already has in this project. Without it, the dashboard says there are no exact numbers yet instead of guessing.
+
+```json
+{
+  "statusLine": { "type": "command", "command": "node ~/felix/scripts/dashboard-event.js statusline" }
+}
+```
+
+It uses the full `~/felix` path because the docs only promise `$CLAUDE_PROJECT_DIR` for hooks. If Felix lives elsewhere,
+change that path.
+
+The numbers refresh whenever an interactive Claude Code session in `~/felix` is open. Headless runs (`claude -p`, the
+dashboard's own messages) do not run the status line, so after 15 minutes without an open session the dashboard marks
+the numbers "est.".
+
+## 4. Check it worked
+
+1. Open Claude Code in `~/felix`, send any message that uses a subagent.
+2. `tail -3 ~/felix/.dashboard/events.jsonl` shows new lines.
+3. Dashboard -> Settings -> Connected sources: Tasks, Subagents, Activity and Stats show "Healthy".
