@@ -32,14 +32,7 @@ const edges: [string, string][] = [
 
 const mock: KnowledgeSource = {
   async graph() {
-    // `?nodes=N` pads the demo graph with random notes, to test layout speed.
-    const extra = typeof window === "undefined" ? 0 : Number(new URLSearchParams(window.location.search).get("nodes")) || 0;
-    if (!extra) return { noteCount: 148, connectionCount: 412, nodes, edges, groups: [] };
-    const kinds = ["person", "decision", "concept", "service", "tool", "log"];
-    const more = Array.from({ length: extra }, (_, i) => mk(`x${i}`, `Note ${i}`, kinds[i % kinds.length]));
-    const ids = nodes.map((n) => n.id);
-    const moreEdges: [string, string][] = more.flatMap((n, i) => [[n.id, i < 40 ? ids[i % ids.length] : more[(i * 7) % i].id] as [string, string], [n.id, more[(i * 13 + 5) % extra].id] as [string, string]]).filter(([a, b]) => a !== b);
-    return { noteCount: nodes.length + extra, connectionCount: edges.length + moreEdges.length, nodes: [...nodes, ...more], edges: [...edges, ...moreEdges], groups: [] };
+    return { noteCount: 148, connectionCount: 412, nodes, edges, groups: [] };
   },
   async readNote(node) {
     return { markdown: `# ${node.title}\n\n${node.summary || "Demo note."}` };

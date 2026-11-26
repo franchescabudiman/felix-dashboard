@@ -15,9 +15,10 @@ const Dot = ({ ok }: { ok: boolean }) => (
 export default function Settings() {
   const s = useSettings();
   const demo = useDemoActive();
+  const demoOn = PANELS.some((p) => p !== "knowledge" && !s.live.includes(p));
   const { data: u } = useSource(() => usage.current(), "usage");
-  const [folderOk, setFolderOk] = useState<boolean | null>(null);
-  useEffect(() => { fetch("/api/knowledge/graph").then((r) => setFolderOk(r.ok)).catch(() => setFolderOk(false)); }, []);
+  const [folder, setFolder] = useState<{ dir: string; ok: boolean } | null>(null);
+  useEffect(() => { fetch("/api/health").then((r) => r.json()).then(setFolder).catch(() => setFolder({ dir: "unknown", ok: false })); }, []);
   const setLive = (p: Panel, on: boolean) => updateSettings({ live: on ? [...s.live, p] : s.live.filter((x) => x !== p) });
 
   return (
@@ -40,7 +41,7 @@ export default function Settings() {
         </Section>
 
         <Section title="Connected sources">
-          <SettingRow label="Felix folder" hint="~/felix (set with FELIX_DIR)">{folderOk === null ? null : <Dot ok={folderOk} />}</SettingRow>
+          <SettingRow label="Felix folder" hint={folder ? `${folder.dir} (set with FELIX_DIR)` : " "}>{folder === null ? null : <Dot ok={folder.ok} />}</SettingRow>
           <SettingRow label="Calendar link" hint="Private link, set up in a later phase"><Dot ok={false} /></SettingRow>
           <SettingRow label="Tailscale" hint="Phone access, set up in a later phase"><Dot ok={false} /></SettingRow>
           {PANELS.map((p) => (
@@ -55,7 +56,9 @@ export default function Settings() {
             <div className="flex flex-col gap-5 pb-4 pt-2">
               <Row limit={u.fiveHour} color="var(--color-blue-bar)" estimated={u.estimated} />
               <Row limit={u.weekly} color="var(--color-plum-bar)" estimated={u.estimated} />
-              <p className="text-[12px] text-ink-3">Plan {u.plan}. Read from Claude Code, never by asking the model.</p>
+              <p className="text-[12px] text-ink-3">
+                {s.live.includes("usage") ? `Plan ${u.plan}. Read from Claude Code, never by asking the model.` : "Demo numbers. The real source comes in Phase 3."}
+              </p>
             </div>
           ) : (
             <p className="pb-4 pt-2 text-[13px] text-ink-3">Usage is not connected yet.</p>
@@ -67,7 +70,7 @@ export default function Settings() {
           <SettingRow label="Menu-bar icon" hint="Mac app only"><Toggle label="Menu-bar icon" on={false} onChange={() => {}} disabled /></SettingRow>
           <SettingRow label="Ambient mode" hint="Full-screen orb. Shortcut comes with the Mac app."><Toggle label="Ambient mode" on={s.ambient} onChange={(v) => updateSettings({ ambient: v })} /></SettingRow>
           <SettingRow label="Theme"><span className="text-[13px] text-ink-2">Dark</span></SettingRow>
-          <SettingRow label="Demo data" hint="Shows example data in every panel."><Toggle label="Demo data" on={demo} onChange={(v) => updateSettings({ live: v ? [] : [...PANELS] })} /></SettingRow>
+          <SettingRow label="Demo data" hint="Example data in every panel except Knowledge, which has its own switch above."><Toggle label="Demo data" on={demoOn} onChange={(v) => updateSettings({ live: v ? s.live.filter((p) => p === "knowledge") : [...PANELS] })} /></SettingRow>
         </Section>
       </div>
     </div>

@@ -15,8 +15,8 @@ const short = (t: string) => (t.length > 30 ? t.slice(0, 29).trimEnd() + "…" :
 
 export async function loadGraph(): Promise<KnowledgeGraph> {
   const raw: Raw = JSON.parse(await fs.readFile(path.join(felixDir(), "outputs/knowledge-graph/graph.json"), "utf8"));
-  // Virtual hub nodes (buckets, roots) and merged copies are not notes.
-  const keep = raw.nodes.map((n) => !n.virt && n.dupOf < 0);
+  // Virtual hub nodes (buckets, roots), merged copies and link targets with no file are not notes.
+  const keep = raw.nodes.map((n) => !n.virt && !n.missing && n.dupOf < 0);
   const nodes = raw.nodes.flatMap((n, i) =>
     keep[i]
       ? [{

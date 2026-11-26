@@ -171,6 +171,7 @@ export default function AgentPage() {
 
         <div className="flex flex-col gap-[17px]">
           <Card title={`Activity · ${current?.topic ?? current?.name ?? ""}`}>
+            {log?.length === 0 && <p className="text-[13px] text-ink-3">No steps yet.</p>}
             <ol className="flex flex-col gap-2.5">
               {log?.map((e, i) => {
                 const newest = i === log.length - 1;

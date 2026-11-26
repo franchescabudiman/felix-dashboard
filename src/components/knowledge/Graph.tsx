@@ -81,6 +81,7 @@ export default function KnowledgeGraphView(p: GraphProps) {
     const tL = performance.now();
     const graph = buildGraph(p.data);
     const layoutMs = performance.now() - tL;
+    const narrow = box.current.clientWidth < 600; // fewer labels on a phone
     const sigma = new Sigma(graph, box.current, {
       defaultEdgeType: "curved",
       edgeProgramClasses: { curved: EdgeCurveProgram },
@@ -95,14 +96,17 @@ export default function KnowledgeGraphView(p: GraphProps) {
       },
       labelFont: '"Inter Variable", Inter, system-ui, sans-serif',
       labelSize: 12, labelColor: { color: "#b4b4bb" },
-      labelRenderedSizeThreshold: 10, labelDensity: 0.6, labelGridCellSize: 110,
+      labelRenderedSizeThreshold: narrow ? 14 : 10, labelDensity: narrow ? 0.25 : 0.6, labelGridCellSize: narrow ? 140 : 110,
       zIndex: true, minCameraRatio: 0.05, maxCameraRatio: 8,
       defaultDrawNodeLabel: (ctx, d, s) => {
         if (!d.label) return;
         ctx.font = `${s.labelWeight} ${s.labelSize}px ${s.labelFont}`;
         ctx.lineWidth = 4; ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(18,18,19,0.9)";
-        ctx.strokeText(d.label, d.x + d.size + 4, d.y + 4);
-        ctx.fillStyle = "#b4b4bb"; ctx.fillText(d.label, d.x + d.size + 4, d.y + 4);
+        // Put the label on the left of the node when it would run off the right edge.
+        const w = ctx.measureText(d.label).width;
+        const x = d.x + d.size + 4 + w > (box.current?.clientWidth ?? Infinity) - 6 ? d.x - d.size - 4 - w : d.x + d.size + 4;
+        ctx.strokeText(d.label, x, d.y + 4);
+        ctx.fillStyle = "#b4b4bb"; ctx.fillText(d.label, x, d.y + 4);
       },
       defaultDrawNodeHover: (ctx, d, s) => {
         ctx.font = `${s.labelWeight} ${s.labelSize}px ${s.labelFont}`;
@@ -116,6 +120,7 @@ export default function KnowledgeGraphView(p: GraphProps) {
         const out = { ...d };
         const nb = (a: string) => a === s.selected || graph.hasEdge(a, s.selected ?? "") ;
         if (s.filter && d.category !== s.filter && id !== "me") out.hidden = true;
+        if (id === "me") out.forceLabel = true;
         const active = s.selected ? nb(id) : s.focusGroup ? d.group === s.focusGroup : true;
         if (!active) { out.color = "#222226"; out.borderColor = "#222226"; out.label = ""; out.zIndex = 0; }
         else if (id === s.selected) { out.color = PLUM; out.borderColor = PLUM; out.forceLabel = true; out.zIndex = 3; out.highlighted = true; }
@@ -159,20 +164,10 @@ export default function KnowledgeGraphView(p: GraphProps) {
     let renders = 0, renderMs = 0, tr = 0, firstRender = 0;
     sigma.on("beforeRender", () => { tr = performance.now(); });
     sigma.on("afterRender", () => { if (!firstRender) firstRender = performance.now() - t0; renders++; renderMs += performance.now() - tr; });
-    const w = window as unknown as { __kgStats?: () => object; __kgBench?: () => Promise<object> };
+    const w = window as unknown as { __kgStats?: () => object };
     const hash = [...graph.nodes()].reduce((h, n) => (h * 31 + Math.round(graph.getNodeAttribute(n, "x") * 1000)) | 0, 7);
     w.__kgStats = () => ({ nodes: graph.order, edges: graph.size, layoutMs, layoutHash: hash, firstRenderMs: firstRender, renders, avgRenderMs: renderMs / Math.max(1, renders) });
-    w.__kgBench = () => new Promise((res) => {
-      const cam = sigma.getCamera(); const frames: number[] = []; let last = performance.now(), i = 0; renders = 0; renderMs = 0;
-      const step = () => {
-        const now = performance.now(); frames.push(now - last); last = now;
-        cam.setState({ ...cam.getState(), x: 0.5 + Math.sin(i / 20) * 0.1, ratio: 1 - 0.3 * Math.abs(Math.sin(i / 30)) });
-        if (++i < 120) requestAnimationFrame(step);
-        else res({ frames: frames.length, avgFrameMs: frames.slice(5).reduce((a, b) => a + b, 0) / (frames.length - 5), avgRenderMs: renderMs / Math.max(1, renders) });
-      };
-      requestAnimationFrame(step);
-    });
-    return () => { sigma.kill(); sigmaRef.current = null; delete w.__kgStats; delete w.__kgBench; };
+    return () => { sigma.kill(); sigmaRef.current = null; delete w.__kgStats; };
   }, [p.data, t0]);
 
   // Selection, filter or cluster changed: redraw with the reducers.

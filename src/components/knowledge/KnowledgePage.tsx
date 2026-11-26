@@ -127,7 +127,7 @@ export function KnowledgePage() {
                   <p className="mt-0.5 text-[12.5px] text-ink-3">{typeLabel(node)}</p>
                   {node.summary && <p className="mt-3 line-clamp-4 text-[13px] leading-relaxed text-ink-2">{node.summary}</p>}
                   <dl className="mt-4 border-t border-line text-[13px]">
-                    {([["Connections", String(idx.deg(node.id))], ["Files", names(node, "Files & sources")], ["People", names(node, "People")], ["Updated", fmtUpdated(node.updated)]] as const).map(([k, v]) => (
+                    {([["Connections", String(idx.deg(node.id))], ["Sources", names(node, "Files & sources")], ["People", names(node, "People")], ["Updated", fmtUpdated(node.updated)]] as const).map(([k, v]) => (
                       <div key={k} className="flex justify-between gap-4 border-b border-line py-2.5">
                         <dt className="text-ink-3">{k}</dt>
                         <dd className="text-right">{v}</dd>
