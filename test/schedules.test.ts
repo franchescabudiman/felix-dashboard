@@ -52,7 +52,7 @@ test("schedules.json: created as [] only when missing; create keeps other entrie
 test("launchd plist: no shell, escaped task, calendar intervals, logs in .dashboard", async () => {
   const p = plist({ id: "brief-ab12", name: "Brief", prompt: `Say "hi" & <check> $(rm -rf ~)`, schedule: "weekdays 07:00" }, { claude: "/usr/local/bin/claude", felix: "/Users/f/felix", logDir: "/Users/f/felix/.dashboard" });
   assert.match(p, /<key>Label<\/key><string>com\.felix\.schedule\.brief-ab12<\/string>/);
-  assert.match(p, /<string>\/usr\/local\/bin\/claude<\/string>\n {6}<string>-p<\/string>\n {6}<string>--permission-mode<\/string>\n {6}<string>auto<\/string>\n {6}<string>Say "hi" &amp; &lt;check&gt; \$\(rm -rf ~\)<\/string>/);
+  assert.match(p, /<string>\/usr\/local\/bin\/claude<\/string>\n {6}<string>-p<\/string>\n {6}<string>--permission-mode<\/string>\n {6}<string>auto<\/string>\n {6}<string>--model<\/string>\n {6}<string>sonnet<\/string>\n {6}<string>Say "hi" &amp; &lt;check&gt; \$\(rm -rf ~\)<\/string>/);
   assert.ok(!/\/bin\/sh|bash -c/.test(p), "no shell");
   assert.equal(p.match(/<key>Weekday<\/key>/g)!.length, 5);
   assert.match(p, /<key>WorkingDirectory<\/key><string>\/Users\/f\/felix<\/string>/);

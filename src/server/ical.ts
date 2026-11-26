@@ -1,5 +1,4 @@
-import ICAL from "ical.js";
-import type { CalendarItem } from "../data/types.ts";
+import { upcoming } from "./parse.ts";
 import { httpError, readDash, writeDash } from "./felix-dir.ts";
 
 /** Up next from a private iCal link. The link is a secret: it stays on this machine and is never sent to the browser. */
@@ -8,46 +7,7 @@ const CACHE_MS = 10 * 60_000;
 const MAX_BYTES = 5_000_000;
 const CONFIG = "calendar.json";
 
-/** Next `limit` events that have not ended yet, soonest first. Handles time zones, all-day events, repeats, EXDATE and moved or cancelled repeats. */
-export function upcoming(text: string, now = new Date(), limit = 3, horizonDays = 60): CalendarItem[] {
-  const root = new ICAL.Component(ICAL.parse(text));
-  for (const tz of root.getAllSubcomponents("vtimezone")) ICAL.TimezoneService.register(tz);
-  const horizon = now.getTime() + horizonDays * 86_400_000;
-  const vevents = root.getAllSubcomponents("vevent");
-  const exceptions = vevents.filter((v) => v.hasProperty("recurrence-id"));
-  const out: (CalendarItem & { t: number })[] = [];
-  const cancelled = (c: ICAL.Component) => String(c.getFirstPropertyValue("status") ?? "").toUpperCase() === "CANCELLED";
-
-  for (const v of vevents) {
-    if (v.hasProperty("recurrence-id") || cancelled(v)) continue;
-    const ev = new ICAL.Event(v);
-    if (!ev.startDate) continue;
-    for (const x of exceptions) if (x.getFirstPropertyValue("uid") === ev.uid) ev.relateException(x);
-    const add = (start: ICAL.Time, end: ICAL.Time | null, item: ICAL.Event) => {
-      if (cancelled(item.component)) return;
-      const s = start.toJSDate().getTime();
-      const e = end ? end.toJSDate().getTime() : s + (start.isDate ? 86_400_000 : 0);
-      if (e > now.getTime() && s < horizon) {
-        out.push({ id: `${ev.uid}-${s}`, title: item.summary || "Busy", start: new Date(s).toISOString(), isNext: false, allDay: start.isDate || undefined, t: s });
-      }
-    };
-    if (!ev.isRecurring()) {
-      add(ev.startDate, ev.endDate, ev);
-      continue;
-    }
-    const it = ev.iterator();
-    let found = 0;
-    for (let i = 0, occ; i < 2000 && found < limit && (occ = it.next()); i++) {
-      if (occ.toJSDate().getTime() > horizon) break;
-      const d = ev.getOccurrenceDetails(occ);
-      const before = out.length;
-      add(d.startDate, d.endDate, d.item);
-      found += out.length - before;
-    }
-  }
-  out.sort((a, b) => a.t - b.t);
-  return out.slice(0, limit).map(({ t: _t, ...c }, i) => ({ ...c, isNext: i === 0 }));
-}
+export { upcoming } from "./parse.ts";
 
 /** The link: FELIX_ICAL_URL, else .dashboard/calendar.json (written by Settings). */
 export async function icalUrl(): Promise<string | null> {

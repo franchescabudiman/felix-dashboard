@@ -3,93 +3,9 @@ import path from "node:path";
 import type { Approval } from "../data/types.ts";
 import { denied, felixDir, httpError, readDash, realInside, writeAtomic, writeDash } from "./felix-dir.ts";
 
-/** Blocker files holding ```approval blocks (format: felix/CLAUDE.md, Escalation). Felix's file may be edited here; Swify's never is. */
-export const BLOCKER_FILES = { felix: "memory/blockers.md", swify: "swify/memory/blockers.md" } as const;
-export type Origin = keyof typeof BLOCKER_FILES;
-export type Decision = "approved" | "rejected";
-export type RealApproval = Approval & { origin: Origin };
+import { BLOCKER_FILES, ID_RE, parseBlocks, setStatus, toApproval, type Decision, type Origin, type RealApproval } from "./parse.ts";
 
-const OPEN = /^[ \t]*```approval[ \t]*\r?$/;
-const CLOSE = /^[ \t]*```[ \t]*\r?$/;
-export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-
-/** One YAML scalar: "double" or 'single' quoted, or plain with an optional trailing "  # comment". */
-function scalar(raw: string): string {
-  const v = raw.trim();
-  const dq = v.match(/^"(?:[^"\\]|\\.)*"/);
-  if (dq) {
-    try {
-      return JSON.parse(dq[0]);
-    } catch {
-      return dq[0].slice(1, -1);
-    }
-  }
-  const sq = v.match(/^'((?:[^']|'')*)'/);
-  if (sq) return sq[1].replace(/''/g, "'");
-  return v.replace(/\s+#.*$/, "").trim();
-}
-
-export interface Block { fields: Record<string, string>; start: number; end: number }
-
-/** Every closed ```approval block, with its line range. Keys keep their first value. */
-export function parseBlocks(text: string): Block[] {
-  const lines = text.split("\n");
-  const out: Block[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (!OPEN.test(lines[i])) continue;
-    const fields: Record<string, string> = {};
-    let j = i + 1;
-    for (; j < lines.length && !CLOSE.test(lines[j]); j++) {
-      const m = lines[j].replace(/\r$/, "").match(/^\s*([a-z_]+):(.*)$/);
-      if (m && !(m[1] in fields)) fields[m[1]] = scalar(m[2]);
-    }
-    if (j >= lines.length) break; // unclosed block: not an approval yet
-    out.push({ fields, start: i, end: j });
-    i = j;
-  }
-  return out;
-}
-
-/**
- * Returns `text` with only the `status:` value of approval `id` changed from pending to `decision`.
- * Every other byte stays as it was. Refuses unknown, duplicated and non-pending ids.
- */
-export function setStatus(text: string, id: string, decision: Decision): string {
-  const hits = parseBlocks(text).filter((b) => b.fields.id === id);
-  if (hits.length === 0) throw httpError(404, `No approval with id ${id}.`);
-  if (hits.length > 1) throw httpError(409, `The id ${id} appears more than once, so nothing was changed. Ask Felix to fix blockers.md.`);
-  const b = hits[0];
-  if (b.fields.status !== "pending") throw httpError(409, `${id} is already ${b.fields.status || "missing a status"}, not pending.`);
-  const lines = text.split("\n");
-  const k = lines.findIndex((l, n) => n > b.start && n < b.end && /^\s*status:/.test(l));
-  lines[k] = lines[k].replace(/^(\s*status:\s*)(["']?)pending\2/, `$1$2${decision}$2`);
-  return lines.join("\n");
-}
-
-const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
-
-export function toApproval(f: Record<string, string>, origin: Origin): RealApproval {
-  const amount = Number(f.amount) || 0;
-  const money = amount ? usd(amount) : "";
-  const title = f.title || f.id;
-  const created = /^\d{4}-\d{2}-\d{2}/.test(f.created ?? "") && !Number.isNaN(Date.parse(f.created)) ? new Date(f.created).toISOString() : "";
-  const tell = origin === "swify" ? `Approved ${f.id} (Swify)", and Felix passes it to Swify Manager.` : `Approved ${f.id}".`;
-  return {
-    id: f.id,
-    origin,
-    title,
-    project: f.project || origin,
-    summary: [money, f.drafted_by && `drafted by ${f.drafted_by}`].filter(Boolean).join(" · "),
-    details: [f.summary, money && `${money} total`].filter(Boolean).join(" · "),
-    amount: amount || undefined,
-    currency: amount ? "USD" : undefined,
-    draftedBy: f.drafted_by || "felix",
-    created,
-    status: f.status === "approved" || f.status === "rejected" ? f.status : "pending",
-    action: `${(f.summary || title).replace(/[.!?]*$/, ".")}${money ? ` Amount: ${money}.` : ""} Tells Felix "${tell}`,
-    detailsPath: f.details_path || undefined,
-  };
-}
+export { BLOCKER_FILES, ID_RE, parseBlocks, setStatus, toApproval, type Block, type Decision, type Origin, type RealApproval } from "./parse.ts";
 
 async function readBlockers(origin: Origin): Promise<string> {
   try {

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseSchedule, type ScheduleEntry } from "../data/schedule-spec.ts";
 import { dashDir, felixDir } from "./felix-dir.ts";
+import { DEFAULT_MODEL } from "./runner.ts";
 import { readSchedules } from "./schedules.ts";
 
 /** Turns schedules.json into launchd agents (~/Library/LaunchAgents/com.felix.schedule.<id>.plist) and reloads them. */
@@ -22,7 +23,7 @@ export async function findClaude(): Promise<string | null> {
 
 /** One plist. Runs `claude -p --permission-mode auto <task>` in FELIX_DIR, no shell; logs go to .dashboard/. */
 export function plist(e: ScheduleEntry, o: { claude: string; felix: string; logDir: string }): string {
-  const args = [o.claude, "-p", "--permission-mode", "auto", e.prompt];
+  const args = [o.claude, "-p", "--permission-mode", "auto", "--model", DEFAULT_MODEL, e.prompt];
   const pathEnv = [...new Set([path.dirname(o.claude), path.dirname(process.execPath), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])].join(":");
   const cal = parseSchedule(e.schedule).intervals
     .map((iv) => `      <dict>\n${Object.entries(iv).map(([k, v]) => `        <key>${k}</key><integer>${v}</integer>`).join("\n")}\n      </dict>`).join("\n");

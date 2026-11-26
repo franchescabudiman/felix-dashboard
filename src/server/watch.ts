@@ -11,6 +11,7 @@ const WATCH: [dir: () => string, file: string, topics: string[]][] = [
   [() => path.join(felixDir(), "outputs", "knowledge-graph"), "graph.json", ["knowledge"]],
   [dashDir, "events.jsonl", ["tasks", "subagents", "activity", "stats", "approvals"]],
   [dashDir, "sent-approvals.json", ["approvals"]],
+  [dashDir, "sent-manual.json", ["approvals"]],
   [dashDir, "usage.json", ["usage"]],
   [dashDir, "conversations.json", ["conversations"]],
   [dashDir, "calendar.json", ["calendar"]],

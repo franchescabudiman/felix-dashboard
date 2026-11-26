@@ -1,6 +1,9 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { httpError } from "./parse.ts";
+
+export { denied, httpError } from "./parse.ts";
 
 /** Where Felix lives. The dashboard never copies Felix data; it only writes approval status, schedules.json and its own .dashboard/ folder. */
 export const felixDir = () => {
@@ -41,12 +44,6 @@ export async function realInside(rel: string, root = felixDir()): Promise<string
   return abs && abs.startsWith(realRoot + path.sep) ? abs : null;
 }
 
-/**
- * Paths Felix's own settings deny (Read(./.env), Read(./.env.*), swify/.secrets/**, swify/exports/**), checked on the
- * path relative to Felix's real folder. Any .env or .env.* name anywhere, and any .secrets or exports folder, is refused.
- */
-export const denied = (rel: string) => rel.split(/[\\/]/).some((seg) => /^\.env(\..*)?$/.test(seg) || seg === ".secrets" || seg === "exports");
-
 /** Writes a file atomically (temp file in the same folder, then rename), keeping the old file's permissions. */
 export async function writeAtomic(file: string, data: string | Buffer, mode?: number) {
   const st = await fs.stat(file).catch(() => null);
@@ -75,8 +72,6 @@ export async function writeDash(name: string, value: unknown, mode = 0o600) {
   await writeAtomic(path.join(dashDir(), name), JSON.stringify(value, null, 2) + "\n", mode);
 }
 
-/** Plain-English error carrying an HTTP status for the route to return. */
-export const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 export const errorResponse = (e: unknown) => {
   const { status, resend } = e as { status?: number; resend?: boolean };
   return Response.json({ error: status ? (e as Error).message : "Something went wrong on the Felix server.", ...(resend ? { resend } : {}) }, { status: status ?? 500 });

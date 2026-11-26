@@ -28,7 +28,7 @@ const DEFAULTS: Settings = {
   wakeWord: true,
   pushToTalk: "Right Option",
   voice: "System default",
-  model: "Opus",
+  model: "Sonnet",
   ambient: false,
 };
 

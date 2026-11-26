@@ -38,6 +38,7 @@ test("readLine keeps main-agent text deltas and drops subagent output", () => {
 
 test("claudeArgs: stream-json, verbose, partial messages, resume and model; never the message", () => {
   assert.deepEqual(claudeArgs({ resume: "abc", model: "opus" }), ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "auto", "--resume", "abc", "--model", "opus"]);
+  assert.deepEqual(claudeArgs({}).slice(-2), ["--model", "sonnet"], "Sonnet is the orchestrator's default");
 });
 
 test("streams a reply, stores the session, resumes it next time, passes text only on stdin", async () => {

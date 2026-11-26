@@ -25,10 +25,13 @@ export const ACTIONS_ID = "dashboard-actions";
 export const claudeBin = () => process.env.FELIX_CLAUDE_BIN || "claude";
 
 /** Same permission mode Felix already uses for headless Swify runs (scripts/swify-run.sh). */
+/** The orchestrator's model (Franchesca, 2026-11-26: Sonnet by default). Subagents keep the models Felix's Triage loop picks. */
+export const DEFAULT_MODEL = "sonnet";
+
 export function claudeArgs(o: { resume?: string; model?: string }): string[] {
   const a = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "auto"];
   if (o.resume) a.push("--resume", o.resume);
-  if (o.model) a.push("--model", o.model);
+  a.push("--model", o.model || DEFAULT_MODEL);
   return a;
 }
 
@@ -115,6 +118,7 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
   const prev = store.find((c) => c.id === o.conversationId);
   const env = { ...process.env };
   delete env.CLAUDECODE; // the dashboard may itself be started from a Claude Code shell
+  delete env.CLAUDE_CODE_SUBAGENT_MODEL; // never force one model onto every subagent: Felix's Triage loop picks them
   const chunks: Chunk[] = [];
   const subs = new Set<(c: Chunk) => void>();
   let settle!: (err?: string) => void;

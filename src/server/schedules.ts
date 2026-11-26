@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { parseSchedule, validateEntry, type ScheduleEntry } from "../data/schedule-spec.ts";
+import { validateEntry, type ScheduleEntry } from "../data/schedule-spec.ts";
 import { felixDir, httpError, writeAtomic } from "./felix-dir.ts";
 
 /** Felix's recurring jobs, ${FELIX_DIR}/schedules.json: a JSON array of { id, name, prompt, schedule, created }. */
@@ -38,7 +38,7 @@ export async function readSchedules(): Promise<{ entries: ScheduleEntry[]; inval
   return { entries, invalid };
 }
 
-export const toSchedule = (e: ScheduleEntry) => ({ id: e.id, name: e.name, task: e.prompt, schedule: e.schedule, when: parseSchedule(e.schedule).when });
+export { toSchedule } from "./parse.ts";
 
 /** Adds one job. Keeps every existing entry (valid or not) exactly as it was. */
 export async function createSchedule(input: unknown): Promise<ScheduleEntry> {
