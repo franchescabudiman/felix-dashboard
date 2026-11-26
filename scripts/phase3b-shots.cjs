@@ -41,15 +41,15 @@ const settle = (page) => page.waitForTimeout(1500);
 
     // Settings: the switch. Mac: both choices work. Cloud site: "This Mac" stays off (no local server there).
     await page.goto(base + "/settings", { waitUntil: "load" });
-    const group = page.getByRole("radiogroup", { name: "Where Felix runs" });
+    const group = page.getByRole("group", { name: "Where Felix runs" });
     await group.waitFor();
     if (mode === "mac") {
-      await group.getByRole("radio", { name: "This Mac" }).and(page.locator(":not([disabled])")).waitFor();
-      assert.equal(await group.getByRole("radio", { name: "This Mac" }).getAttribute("aria-checked"), "true");
+      await group.getByRole("button", { name: "This Mac" }).and(page.locator(":not([disabled])")).waitFor();
+      assert.equal(await group.getByRole("button", { name: "This Mac" }).getAttribute("aria-pressed"), "true");
       await page.getByText(/set with FELIX_DIR/).waitFor();
     } else {
-      assert.equal(await group.getByRole("radio", { name: "Cloud" }).getAttribute("aria-checked"), "true");
-      assert.equal(await group.getByRole("radio", { name: "This Mac" }).isDisabled(), true);
+      assert.equal(await group.getByRole("button", { name: "Cloud" }).getAttribute("aria-pressed"), "true");
+      assert.equal(await group.getByRole("button", { name: "This Mac" }).isDisabled(), true);
       await page.getByText("GitHub · franchescabudiman/felix (main)").waitFor();
     }
     await shot("settings");

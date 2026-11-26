@@ -13,13 +13,13 @@ interface HealthReport { dir: string; ok: boolean; reason?: string; sources?: Pa
 /** Cloud / This Mac. "This Mac" works only on the Mac's own server (localhost) while it answers /api/health. */
 function WhereSwitch({ where, macOk }: { where: Where; macOk: boolean }) {
   const opt = (w: Where, label: string, disabled = false) => (
-    <button key={w} type="button" role="radio" aria-checked={where === w} disabled={disabled} onClick={() => updateSettings({ where: w })}
+    <button key={w} type="button" aria-pressed={where === w} disabled={disabled} onClick={() => updateSettings({ where: w })}
       className={`h-7 rounded-md px-3 text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${where === w ? "bg-hover text-ink" : "text-ink-3 hover:text-ink"}`}>
       {label}
     </button>
   );
   return (
-    <span role="radiogroup" aria-label="Where Felix runs" className="flex rounded-lg border border-line-strong p-0.5">
+    <span role="group" aria-label="Where Felix runs" className="flex rounded-lg border border-line-strong p-0.5">
       {opt("cloud", "Cloud")}
       {opt("mac", "This Mac", !macOk)}
     </span>
