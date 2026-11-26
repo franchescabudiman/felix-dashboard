@@ -130,11 +130,12 @@ piece of Felix's data are always loaded fresh and never stored on the phone.
 
 ## Changes Felix applies to its own setup
 
-The dashboard never edits Felix's folder. Felix applies these (they cost no tokens), then tells you what changed.
+Apart from the Mac's `git pull --ff-only` (below), the dashboard never edits Felix's folder. Felix applies these (they cost no tokens), then tells you what changed.
 
 1. **Pull at the start of each turn**, so Felix sees your approvals and messages from the dashboard: add a
    `UserPromptSubmit` hook to `~/felix/.claude/settings.json`:
-   `{ "hooks": [ { "type": "command", "command": "git -C \"$CLAUDE_PROJECT_DIR\" pull -q --no-rebase origin main >/dev/null 2>&1 || git -C \"$CLAUDE_PROJECT_DIR\" merge --abort >/dev/null 2>&1; true", "timeout": 20 } ] }`.
+   `{ "hooks": [ { "type": "command", "command": "D=\"$CLAUDE_PROJECT_DIR\"; export GIT_TERMINAL_PROMPT=0; git -C \"$D\" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 || { git -C \"$D\" pull -q --no-rebase origin main >/dev/null 2>&1 || git -C \"$D\" merge --abort >/dev/null 2>&1; }; true", "timeout": 20 } ] }`.
+   It skips the pull while a merge is in progress (so a conflict Felix is resolving is never thrown away) and never prompts for credentials.
    If a pull ever hits a merge conflict, the hook backs out of it, so the folder is never left half-merged.
    The Mac's FELIX local gets it too, which is how it picks up manual work while the Mac is on. The Mac's dashboard
    also runs `git pull --ff-only` in `~/felix` before it lists manual work (at most once a minute, or when you press
