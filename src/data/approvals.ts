@@ -4,7 +4,7 @@ import type { Approval } from "./types";
 export interface ApprovalsSource {
   pending(): Promise<Approval[]>;
   /** Updates the blocker in memory/blockers.md (Swify's file is never written), then tells Felix. Returns what was sent. */
-  decide(id: string, decision: "approved" | "rejected"): Promise<string>;
+  decide(id: string, decision: "approved" | "rejected", resend?: boolean): Promise<string>;
   /** Markdown of the approval's details_path, or null when it has none. */
   details(a: Approval): Promise<string | null>;
 }
@@ -49,8 +49,8 @@ const mock: ApprovalsSource = {
 // The ```approval blocks in memory/blockers.md and swify/memory/blockers.md.
 const real: ApprovalsSource = {
   pending: () => getJson<Approval[]>("/api/approvals"),
-  async decide(id, decision) {
-    const r = await postJson<{ sent: string }>("/api/approvals/decide", { id, decision, model: modelAlias() });
+  async decide(id, decision, resend = false) {
+    const r = await postJson<{ sent: string }>("/api/approvals/decide", { id, decision, resend, model: modelAlias() });
     emit("approvals");
     emit("conversations");
     return r.sent;

@@ -1,5 +1,4 @@
-import { loadApprovals } from "@/server/approvals";
-import { derived } from "@/server/events";
+import { loadApprovals, readSent } from "@/server/approvals";
 import { errorResponse, localOnly } from "@/server/felix-dir";
 
 export const dynamic = "force-dynamic";
@@ -9,8 +8,8 @@ export async function GET(req: Request) {
   const no = localOnly(req);
   if (no) return no;
   try {
-    const [{ items }, { decided }] = await Promise.all([loadApprovals(), derived()]);
-    return Response.json(items.filter((a) => a.status === "pending" && !(a.origin === "swify" && decided.has(a.id))));
+    const [{ items }, sent] = await Promise.all([loadApprovals(), readSent()]);
+    return Response.json(items.filter((a) => a.status === "pending" && !sent[a.id]));
   } catch (e) {
     return errorResponse(e);
   }

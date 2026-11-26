@@ -53,7 +53,19 @@ function Review({ a }: { a: Approval }) {
   );
 }
 
-function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (text: string) => void }) {
+interface Notice { text: string; retry?: () => void }
+
+/** Result of an approval: "Sent ...", or the error with a way to tell Felix again when the status was already saved. */
+async function decideWithNotice(a: Approval, d: "approved" | "rejected", resend = false): Promise<Notice> {
+  try {
+    return { text: `Sent Felix “${await approvals.decide(a.id, d, resend)}”. The reply goes to History.` };
+  } catch (e) {
+    const err = e as Error & { resend?: boolean };
+    return { text: err.message, retry: err.resend ? () => {} : undefined };
+  }
+}
+
+function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice, a: Approval, d: "approved" | "rejected") => void }) {
   const [step, setStep] = useState<"idle" | "review" | "confirm">("idle");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -62,10 +74,12 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (text: string) => 
     setBusy(true);
     setErr("");
     try {
-      onSent(`Sent Felix “${await approvals.decide(a.id, d)}”. The reply goes to History.`);
-    } catch (e) {
-      setErr((e as Error).message);
-      setStep("idle");
+      const n = await decideWithNotice(a, d);
+      if (n.text.startsWith("Sent") || n.retry) onSent(n, a, d);
+      else {
+        setErr(n.text);
+        setStep("idle");
+      }
     } finally {
       setBusy(false);
     }
@@ -102,7 +116,8 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (text: string) => 
   );
 }
 
-function TaskRow({ t, active, onPick, onSent }: { t: Task; active: boolean; onPick: () => void; onSent: (text: string) => void }) {
+function TaskRow({ t, active, onPick, onSent }: { t: Task; active: boolean; onPick: () => void; onSent: (n: Notice) => void }) {
+  const [asked, setAsked] = useState(false);
   const fill = t.step ? t.step.current / t.step.total : t.progress;
   const right =
     t.status === "running" ? (t.step ? `step ${t.step.current} of ${t.step.total}` : formatElapsed(t.elapsedSec ?? 0))
@@ -121,7 +136,9 @@ function TaskRow({ t, active, onPick, onSent }: { t: Task; active: boolean; onPi
       </button>
       <span className="shrink-0 text-[12.5px] text-ink-3 tabular">
         {right}
-        {t.status === "failed" && <>failed · <button type="button" onClick={() => tasks.retry(t.id).then(() => onSent(`Asked Felix to retry “${t.name}”.`), (e: Error) => onSent(e.message))} className="text-accent-text hover:underline">Retry</button></>}
+        {t.status === "failed" && <>failed · <button type="button" disabled={asked}
+          onClick={() => { setAsked(true); tasks.retry(t.id).then(() => onSent({ text: `Asked Felix to retry “${t.name}”.` }), (e: Error) => { setAsked(false); onSent({ text: e.message }); }); }}
+          className="text-accent-text hover:underline disabled:text-ink-3 disabled:no-underline">{asked ? "Sent" : "Retry"}</button></>}
       </span>
     </li>
   );
@@ -181,7 +198,9 @@ export default function AgentPage() {
   const { data: st } = useSource(() => stats.today(), "stats");
   const [tab, setTab] = useState<"Running" | "Queued" | "History">("Running");
   const [picked, setPicked] = useState<string | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const onDecided = (n: Notice, a: Approval, d: "approved" | "rejected") =>
+    setNotice(n.retry ? { text: n.text, retry: async () => onDecided(await decideWithNotice(a, d, true), a, d) } : n);
 
   const list = all ?? [];
   const shown = list.filter((t) =>
@@ -198,11 +217,16 @@ export default function AgentPage() {
       <h1 className="text-[22px] font-semibold tracking-tight">Agent</h1>
       <p className="mt-0.5 text-[14px] text-ink-2">{all ? `${running} running · ${pending?.length ?? 0} waiting on you` : " "}</p>
       {error && <p className="mt-6 text-[13px] text-ink-3">{error.message} Turn on Demo data in Settings to look around.</p>}
-      {notice && <p role="status" className="mt-3 text-[13px] text-accent-text">{notice}</p>}
+      {notice && (
+        <p role="status" className="mt-3 text-[13px] text-accent-text">
+          {notice.text}
+          {notice.retry && <> <button type="button" onClick={notice.retry} className="underline underline-offset-4 hover:text-ink">Tell Felix again</button></>}
+        </p>
+      )}
 
       <div className="mt-5 grid gap-[17px] md:grid-cols-[minmax(0,1fr)_450px]">
         <div className="flex min-w-0 flex-col gap-[17px]">
-          {pending?.map((a) => <ApprovalBanner key={a.id} a={a} onSent={setNotice} />)}
+          {pending?.map((a) => <ApprovalBanner key={a.id} a={a} onSent={onDecided} />)}
           <section className="rounded-xl border border-line bg-card p-[18px]">
             <div role="tablist" className="mb-2 flex gap-1 text-[13px]">
               {(["Running", "Queued", "History"] as const).map((t) => (

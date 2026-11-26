@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Approval } from "../data/types.ts";
-import { felixDir, httpError, realInside, writeAtomic } from "./felix-dir.ts";
+import { denied, felixDir, httpError, readDash, realInside, writeAtomic, writeDash } from "./felix-dir.ts";
 
 /** Blocker files holding ```approval blocks (format: felix/CLAUDE.md, Escalation). Felix's file may be edited here; Swify's never is. */
 export const BLOCKER_FILES = { felix: "memory/blockers.md", swify: "swify/memory/blockers.md" } as const;
@@ -126,13 +126,25 @@ export async function findApproval(id: string): Promise<RealApproval> {
  * Swify's file: never written; only tell Felix "Approved {id} (Swify)" so it relays to Swify Manager.
  * `claim` reserves the agent runner first, so nothing is written when Felix is busy.
  */
-export async function decide(id: string, decision: Decision, claim: () => Promise<{ send(message: string): Promise<void>; release(): void }>) {
+/** Ids Felix was told about, so nothing is sent twice (Swify's file never changes here, so this is its only record). */
+const SENT = "sent-approvals.json";
+export const readSent = () => readDash<Record<string, { decision: Decision; at: string }>>(SENT, {});
+
+/**
+ * `resend`: Felix's status was saved earlier but telling Felix failed; send the message again without writing.
+ * Throws 502 with `resend: true` when the status is saved but Felix could not be told.
+ */
+export async function decide(id: string, decision: Decision, claim: () => Promise<{ send(message: string): Promise<void>; release(): void }>, resend = false) {
   const a = await findApproval(id);
-  if (a.status !== "pending") throw httpError(409, `${id} is already ${a.status}, not pending.`);
+  const sent = await readSent();
+  if (sent[id]) throw httpError(409, `${id} was already sent to Felix (${sent[id].decision}).`);
+  const rewrite = a.origin === "felix" && !(resend && a.status === decision);
+  if (rewrite && a.status !== "pending") throw httpError(409, `${id} is already ${a.status}, not pending.`);
+  if (a.origin === "swify" && a.status !== "pending") throw httpError(409, `${id} is already ${a.status} in Swify's file.`);
   const runner = await claim();
   const word = decision === "approved" ? "Approved" : "Rejected";
   try {
-    if (a.origin === "felix") {
+    if (rewrite) {
       const file = await realInside(BLOCKER_FILES.felix);
       if (!file) throw httpError(404, "Felix's blockers file is missing.");
       // latin1 maps every byte to one char and back, so untouched bytes are written back exactly.
@@ -143,7 +155,14 @@ export async function decide(id: string, decision: Decision, claim: () => Promis
     runner.release();
     throw e;
   }
-  await runner.send(a.origin === "felix" ? `${word} ${id}` : `${word} ${id} (Swify)`);
+  try {
+    await runner.send(a.origin === "felix" ? `${word} ${id}` : `${word} ${id} (Swify)`);
+  } catch (e) {
+    const why = (e as Error).message;
+    if (a.origin === "felix") throw Object.assign(httpError(502, `Status saved, but Felix was not told: ${why}`), { resend: true });
+    throw httpError(502, `Felix was not told: ${why} Nothing was saved, so you can try again.`);
+  }
+  await writeDash(SENT, { ...(await readSent()), [id]: { decision, at: new Date().toISOString() } });
   return a;
 }
 
@@ -152,6 +171,6 @@ export async function readDetails(a: Approval): Promise<string | null> {
   if (!a.detailsPath) return null;
   const abs = await realInside(a.detailsPath);
   const rel = abs ? path.relative(await fs.realpath(felixDir()), abs) : "";
-  if (!abs || !abs.endsWith(".md") || /(^|[\\/])(\.secrets|\.env|exports)([\\/]|$)/.test(rel)) return null;
+  if (!abs || !abs.endsWith(".md") || denied(rel)) return null;
   return fs.readFile(abs, "utf8");
 }

@@ -93,7 +93,6 @@ export interface Derived {
   subagents: Subagent[];
   activity: Record<string, ActivityEntry[]>;
   stats: Stats;
-  decided: Set<string>;
   lastEvent?: string;
 }
 
@@ -103,7 +102,6 @@ const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 export function derive(events: FelixEvent[], now = new Date()): Derived {
   const runs = new Map<string, Run>();
   const byAgent = new Map<string, Run>();
-  const decided = new Set<string>();
   let approvals = 0;
   const step = (r: Run, ts: string, text: string) => r.steps.push({ id: `${r.task.id}-${r.steps.length}`, taskId: r.task.id, time: ts, text });
   const end = (r: Run | undefined, ts: string, status: "done" | "failed", ms?: number) => {
@@ -155,7 +153,6 @@ export function derive(events: FelixEvent[], now = new Date()): Derived {
     } else if (e.event === "session_ended" && e.session) {
       for (const r of runs.values()) if (r.session === e.session) end(r, e.ts, "failed");
     } else if (e.event === "approval_decided" && e.id) {
-      decided.add(e.id);
       if (sameDay(new Date(e.ts), now)) approvals++;
     }
   }
@@ -176,7 +173,6 @@ export function derive(events: FelixEvent[], now = new Date()): Derived {
       // Estimate: minutes of agent work done today. Shown as "Saved, est."
       minutesSaved: Math.round(doneToday.reduce((s, r) => s + (r.task.elapsedSec ?? 0), 0) / 60),
     },
-    decided,
     lastEvent: events.at(-1)?.ts,
   };
 }

@@ -32,7 +32,6 @@ test("derives tasks, subagents, activity and today's stats", () => {
   assert.deepEqual(d.activity.toolu_A.map((a) => a.text), ["Started: Compare AI chip roadmaps", "WebSearch", "WebFetch", "Write: chip-roadmaps.md", "Finished"]);
   assert.deepEqual(d.activity.toolu_E.map((a) => a.text), ["Started: Draft 2 client replies", "Write: replies.md"]);
   assert.deepEqual(d.stats, { tasksDone: 2, approvals: 1, minutesSaved: 5 });
-  assert.ok(d.decided.has("B-20261124-older"));
 });
 
 test("SubagentStop finishes a background agent once", () => {
@@ -109,4 +108,16 @@ test("usage snapshot: exact when fresh, est. when stale or reset", () => {
   assert.equal(after.fiveHour.percent, 0);
   assert.equal(after.fiveHour.resetsAt, "");
   assert.equal(after.weekly.resetsAt, "2026-12-07T16:00:00.000Z");
+});
+
+test("hook caps approval ids at 20 per edit", { skip: !fs.existsSync(HOOK) }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "felix-hook-"));
+  fs.mkdirSync(path.join(root, "scripts"));
+  fs.copyFileSync(HOOK, path.join(root, "scripts/dashboard-event.js"));
+  const content = Array.from({ length: 30 }, (_, i) => "```approval\nid: B-20261126-n" + i + "\nstatus: pending\n```").join("\n");
+  execFileSync(process.execPath, [path.join(root, "scripts/dashboard-event.js")], {
+    input: JSON.stringify({ session_id: "s", cwd: root, hook_event_name: "PostToolUse", tool_name: "Write", tool_input: { file_path: path.join(root, "memory/blockers.md"), content } }),
+  });
+  const [e] = parseLines(fs.readFileSync(path.join(root, ".dashboard/events.jsonl"), "utf8"));
+  assert.equal(e.ids!.length, 20);
 });

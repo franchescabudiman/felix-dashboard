@@ -118,3 +118,68 @@ test("details_path resolves inside FELIX_DIR only (.md, no secrets)", async () =
   fs.symlinkSync("/etc/hostname", path.join(f, "memory/link.md"));
   assert.equal(await readDetails({ ...a, detailsPath: "memory/link.md" }), null, "symlink out of FELIX_DIR");
 });
+
+const failingClaim = (sent: string[], why = "Could not start Claude Code.") => async () => ({
+  send: async (m: string) => {
+    sent.push(m);
+    throw new Error(why);
+  },
+  release: () => {},
+});
+
+test("telling Felix fails: Felix's status stays saved, 502 with resend; resend sends once, then refuses", async () => {
+  const f = tempFelix();
+  const file = path.join(f, "memory/blockers.md");
+  const sent: string[] = [];
+  await assert.rejects(decide(ID, "approved", failingClaim(sent)), (e: any) => e.status === 502 && e.resend === true && /^Status saved, but Felix was not told: Could not start/.test(e.message));
+  assert.match(fs.readFileSync(file, "utf8"), /status: approved {6}#/);
+  assert.ok(!fs.existsSync(path.join(f, ".dashboard/sent-approvals.json")));
+  await assert.rejects(decide(ID, "rejected", fakeClaim(sent), true), (e: any) => e.status === 409, "resend must match the saved decision");
+  await decide(ID, "approved", fakeClaim(sent), true);
+  assert.deepEqual(sent, [`Approved ${ID}`, `Approved ${ID}`]);
+  assert.match(fs.readFileSync(file, "utf8"), /status: approved {6}#/, "resend does not write again");
+  await assert.rejects(decide(ID, "approved", fakeClaim(sent), true), (e: any) => e.status === 409 && /already sent/.test(e.message));
+});
+
+test("Swify: a failed send saves nothing; a sent id is remembered in .dashboard, not in an event window", async () => {
+  const f = tempFelix();
+  const S = "S-20261125-fixture-accounts";
+  const sent: string[] = [];
+  await assert.rejects(decide(S, "approved", failingClaim(sent, "Felix stopped: usage limit reached")), (e: any) => e.status === 502 && !e.resend && /usage limit/.test(e.message));
+  await decide(S, "approved", fakeClaim(sent));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f, ".dashboard/sent-approvals.json"), "utf8"))[S].decision, "approved");
+  await assert.rejects(decide(S, "rejected", fakeClaim(sent)), (e: any) => e.status === 409 && /already sent/.test(e.message));
+});
+
+test("details_path follows Felix's deny rules, including .env.* names", async () => {
+  const f = tempFelix();
+  const a = (await loadApprovals()).items.find((x) => x.id === ID)!;
+  for (const name of [".env.md", "memory/.env.local.md", "swify/exports/list.md"]) {
+    fs.mkdirSync(path.dirname(path.join(f, name)), { recursive: true });
+    fs.writeFileSync(path.join(f, name), "secret");
+    assert.equal(await readDetails({ ...a, detailsPath: name }), null, name);
+  }
+});
+
+test("readNote: memory notes only, deny rules, and a symlinked FELIX_DIR works", async () => {
+  const { readNote } = await import("../src/server/kg.ts");
+  const f = tempFelix();
+  const link = f + "-link";
+  fs.symlinkSync(f, link);
+  process.env.FELIX_DIR = link;
+  assert.match((await readNote("drafts/dec-invoices.md"))!.markdown, /December invoices/);
+  assert.match((await readNote("swify/memory/accounts.md"))!.markdown, /Swify accounts/);
+  fs.writeFileSync(path.join(f, "memory/.env.md"), "secret");
+  for (const p of ["../CLAUDE.md", "swify/memory/../../CLAUDE.md", ".env.md", "", "/etc/passwd"]) assert.equal(await readNote(p), null, p);
+});
+
+test("readBody: 64 KB cap by Content-Length and while streaming", async () => {
+  const { readBody } = await import("../src/server/felix-dir.ts");
+  const big = "x".repeat(70_000);
+  const post = (body: BodyInit, headers: Record<string, string> = {}) => new Request("http://127.0.0.1/x", { method: "POST", body, headers, duplex: "half" } as RequestInit);
+  assert.deepEqual(await readBody(post('{"a":1}')), { a: 1 });
+  await assert.rejects(readBody(post("{}", { "content-length": "999999" })), (e: any) => e.status === 413);
+  const stream = new ReadableStream({ start(c) { for (let i = 0; i < 10; i++) c.enqueue(new TextEncoder().encode(big.slice(0, 10_000))); c.close(); } });
+  await assert.rejects(readBody(post(stream)), (e: any) => e.status === 413);
+  await assert.rejects(readBody(post("[1]")), (e: any) => e.status === 400);
+});

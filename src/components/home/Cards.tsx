@@ -51,15 +51,23 @@ export function ApprovalCard() {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [resend, setResend] = useState<(() => void) | null>(null);
   const top = data?.[0];
 
   const decide = async () => {
     if (!top) return;
     setBusy(true);
+    const send = async (id: string, again: boolean) => {
+      try {
+        setNote(`Sent Felix “${await approvals.decide(id, "approved", again)}”.`);
+        setResend(null);
+      } catch (e) {
+        setNote((e as Error).message);
+        setResend((e as { resend?: boolean }).resend ? () => () => void send(id, true) : null);
+      }
+    };
     try {
-      setNote(`Sent Felix “${await approvals.decide(top.id, "approved")}”.`);
-    } catch (e) {
-      setNote((e as Error).message);
+      await send(top.id, false);
     } finally {
       setBusy(false);
       setConfirming(false);
@@ -85,7 +93,12 @@ export function ApprovalCard() {
           <>
             <h3 className="-mt-1 text-[13.5px] font-normal leading-snug">{top.title}</h3>
             <p className="mt-1 text-[12.5px] text-ink-3">{top.summary}</p>
-            {note && <p role="status" className="mt-1 text-[12.5px] text-accent-text">{note}</p>}
+            {note && (
+              <p role="status" className="mt-1 text-[12.5px] text-accent-text">
+                {note}
+                {resend && <> <button type="button" onClick={resend} className="underline underline-offset-4">Tell Felix again</button></>}
+              </p>
+            )}
             <div className="mt-3 flex gap-2">
               <button type="button" onClick={() => setConfirming(true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white">
                 Approve
@@ -97,7 +110,10 @@ export function ApprovalCard() {
           </>
         )
       ) : data ? (
-        <Quiet>{note || "Nothing waiting on you."}</Quiet>
+        <Quiet>
+          {note || "Nothing waiting on you."}
+          {resend && <> <button type="button" onClick={resend} className="text-accent-text underline underline-offset-4">Tell Felix again</button></>}
+        </Quiet>
       ) : error ? (
         <Problem error={error} />
       ) : null}

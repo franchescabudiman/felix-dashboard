@@ -67,7 +67,13 @@ export interface Run {
   subscribe(fn: (c: Chunk) => void): () => void;
   abort(): void;
   exited: Promise<void>;
+  /** Resolves when the run finishes cleanly or 8 s pass without an error; rejects with the error if it fails first. */
+  ready: Promise<void>;
 }
+
+// shortcut: start-up failures (missing binary, not logged in, usage limit) show within a few seconds; a later failure
+// only reaches History. Raise this if real failures turn out to be slower.
+const READY_MS = 8_000;
 
 interface Slot { run?: Run; aborting: boolean; exited: Promise<void> }
 let current: Slot | null = null;
@@ -111,9 +117,23 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
   delete env.CLAUDECODE; // the dashboard may itself be started from a Claude Code shell
   const chunks: Chunk[] = [];
   const subs = new Set<(c: Chunk) => void>();
+  let settle!: (err?: string) => void;
+  const ready = new Promise<void>((res, rej) => {
+    let done = false;
+    settle = (err) => {
+      if (done) return;
+      done = true;
+      if (err) rej(new Error(err));
+      else res();
+    };
+  });
+  ready.catch(() => {}); // chat callers read errors from the stream instead
+  const readyTimer = setTimeout(() => settle(), READY_MS);
+  readyTimer.unref?.();
   const push = (c: Chunk) => {
     chunks.push(c);
     subs.forEach((f) => f(c));
+    if (c.t !== "text") settle(c.t === "error" ? c.v : undefined);
   };
   const state: ParseState = { text: "", sawDelta: false };
   let child: ChildProcess;
@@ -132,6 +152,7 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
       const c = all.find((x) => x.id === o.conversationId) ?? { id: o.conversationId, title: o.title ?? o.message.slice(0, 48), updated: "", messages: [] };
       c.messages.push({ role: "user", text: o.message });
       if (state.text) c.messages.push({ role: "felix", text: state.text + (slot.aborting ? " (stopped)" : "") });
+      if (error && !slot.aborting) c.messages.push({ role: "felix", text: `Felix did not answer: ${error}` });
       c.updated = new Date().toISOString();
       if (state.sessionId) c.sessionId = state.sessionId;
       await writeDash(STORE, [c, ...all.filter((x) => x.id !== c.id)].slice(0, KEEP));
@@ -202,6 +223,7 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
       kill();
     },
     exited: slot.exited,
+    ready,
   };
   slot.run = run;
   return run;
@@ -211,7 +233,11 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
 export async function reserveActions(model?: string) {
   const r = await reserve();
   return {
-    send: async (message: string) => void (await r.start({ message, conversationId: ACTIONS_ID, model, title: "Approvals and retries" })),
+    /** Starts the run and waits until Felix is clearly working; throws the reason if it fails first. */
+    send: async (message: string) => {
+      const run = await r.start({ message, conversationId: ACTIONS_ID, model, title: "Approvals and retries" });
+      await run.ready;
+    },
     release: r.release,
   };
 }

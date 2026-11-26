@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { categoryOf } from "@/data/kg-category";
-import type { KnowledgeGraph } from "@/data/types";
-import { felixDir } from "./felix-dir";
+import { categoryOf } from "../data/kg-category.ts";
+import type { KnowledgeGraph } from "../data/types.ts";
+import { denied, felixDir, realInside } from "./felix-dir.ts";
 
 /* Shape of outputs/knowledge-graph/graph.json, written by felix/scripts/build-graph.py (single source of truth). */
 interface RawNode {
@@ -31,11 +31,12 @@ export async function loadGraph(): Promise<KnowledgeGraph> {
   return { noteCount: nodes.length, connectionCount: edges.length, nodes, edges, groups: raw.groups };
 }
 
-/** Markdown for one note. The path must be a .md file inside memory/ or swify/memory/ (real path, so symlinks cannot escape). */
+/** Markdown for one note. The path must be a .md file inside memory/ or swify/memory/ (real paths, so symlinks cannot escape, and a symlinked FELIX_DIR works). */
 export async function readNote(rel: string) {
-  const root = felixDir();
-  const abs = await fs.realpath(path.resolve(root, rel.startsWith("swify/memory/") ? "" : "memory", rel)).catch(() => "");
-  const allowed = [path.join(root, "memory"), path.join(root, "swify", "memory")];
-  if (!abs.endsWith(".md") || !allowed.some((a) => abs.startsWith(a + path.sep))) return null;
+  if (!rel) return null;
+  const abs = await realInside(rel.startsWith("swify/memory/") ? rel : path.join("memory", rel));
+  if (!abs) return null;
+  const inRoot = path.relative(await fs.realpath(felixDir()), abs);
+  if (!abs.endsWith(".md") || denied(inRoot) || !/^(swify[\\/])?memory[\\/]/.test(inRoot)) return null;
   return { markdown: await fs.readFile(abs, "utf8"), absPath: abs };
 }

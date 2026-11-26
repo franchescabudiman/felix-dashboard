@@ -54,18 +54,29 @@ it does not replace the first.
 
 The existing `Stop` hook (backup) stays exactly as it is.
 
+Why `PostToolUse` matches `*`: the "step done" lines in the Activity panel come from every tool a subagent uses
+(including MCP tools such as Gmail), and Claude Code's matcher filters by tool name, not by "inside a subagent". The
+script returns at once for main-agent tools other than `Agent`, `Edit`, `Write` and `MultiEdit`. If those step lines
+are not wanted, use `"matcher": "Agent|Edit|Write|MultiEdit"` instead; tasks, subagents and approvals still work and
+the Activity panel then shows only start and finish.
+
 ## 2. Swify: `~/felix/swify/.claude/settings.json` (Swify Manager applies it)
 
 Same hooks, pointing one folder up. Events land in the same `~/felix/.dashboard/events.jsonl`, tagged `"project":"swify"`.
 In every command above, replace `$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js` with
 `$CLAUDE_PROJECT_DIR/../scripts/dashboard-event.js`, and keep Swify's own existing hooks.
 
-## 3. Usage numbers (optional, recommended): status line
+## 3. Usage numbers (optional, recommended): status line, on the Mac only
 
 Claude Code gives its exact plan limits (5-hour and weekly percentages and reset times, Pro and Max plans only) to the
 status line, and nowhere else on disk. With this setting, the same script saves them to `.dashboard/usage.json` each
 time the status line refreshes and prints a short line such as `Opus · 5h 23% · 7d 41%`. It replaces any status line
 Felix already has in this project. Without it, the dashboard says there are no exact numbers yet instead of guessing.
+
+Put it in `~/felix/.claude/settings.local.json` on the Mac (create the file if it is missing; Felix's `.gitignore`
+already keeps it out of git), or in `~/.claude/settings.json` to apply it in every folder. Do not put it in the
+committed `~/felix/.claude/settings.json`: the cloud lane loads that file too, and its status line would write usage
+numbers into the cloud copy, where the dashboard never sees them.
 
 ```json
 {

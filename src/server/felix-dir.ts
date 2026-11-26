@@ -41,6 +41,12 @@ export async function realInside(rel: string, root = felixDir()): Promise<string
   return abs && abs.startsWith(realRoot + path.sep) ? abs : null;
 }
 
+/**
+ * Paths Felix's own settings deny (Read(./.env), Read(./.env.*), swify/.secrets/**, swify/exports/**), checked on the
+ * path relative to Felix's real folder. Any .env or .env.* name anywhere, and any .secrets or exports folder, is refused.
+ */
+export const denied = (rel: string) => rel.split(/[\\/]/).some((seg) => /^\.env(\..*)?$/.test(seg) || seg === ".secrets" || seg === "exports");
+
 /** Writes a file atomically (temp file in the same folder, then rename), keeping the old file's permissions. */
 export async function writeAtomic(file: string, data: string | Buffer, mode?: number) {
   const st = await fs.stat(file).catch(() => null);
@@ -72,14 +78,30 @@ export async function writeDash(name: string, value: unknown, mode = 0o600) {
 /** Plain-English error carrying an HTTP status for the route to return. */
 export const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 export const errorResponse = (e: unknown) => {
-  const status = (e as { status?: number }).status;
-  return Response.json({ error: status ? (e as Error).message : "Something went wrong on the Felix server." }, { status: status ?? 500 });
+  const { status, resend } = e as { status?: number; resend?: boolean };
+  return Response.json({ error: status ? (e as Error).message : "Something went wrong on the Felix server.", ...(resend ? { resend } : {}) }, { status: status ?? 500 });
 };
 
-/** JSON body of a write request (max 64 KB), or a 400. */
+const MAX_BODY = 65_536;
+
+/** JSON body of a write request, or a 400. Stops reading past 64 KB, whatever Content-Length says. */
 export async function readBody(req: Request): Promise<Record<string, unknown>> {
-  const text = await req.text();
-  if (text.length > 65_536) throw httpError(413, "That request is too large.");
+  const tooBig = () => httpError(413, "That request is too large.");
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) throw tooBig();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = req.body?.getReader();
+  for (;;) {
+    const r = await reader?.read();
+    if (!r || r.done) break;
+    size += r.value.byteLength;
+    if (size > MAX_BODY) {
+      await reader!.cancel();
+      throw tooBig();
+    }
+    chunks.push(r.value);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
   try {
     const v = JSON.parse(text);
     if (v && typeof v === "object" && !Array.isArray(v)) return v;

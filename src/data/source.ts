@@ -26,12 +26,12 @@ export async function getJson<T>(url: string): Promise<T> {
   return body as T;
 }
 
-/** POST JSON to the local Felix server (write routes check the origin and JSON type). */
+/** POST JSON to the local Felix server (write routes check the origin and JSON type). Errors carry the server's extra fields (e.g. `resend`). */
 export async function postJson<T>(url: string, data: unknown): Promise<T> {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) }).catch(() => null);
   if (!res) throw new Error("Could not reach the Felix server.");
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? "The Felix server did not answer.");
+  if (!res.ok) throw Object.assign(new Error(body.error ?? "The Felix server did not answer."), body);
   return body as T;
 }
 

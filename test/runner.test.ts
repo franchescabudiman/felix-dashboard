@@ -102,3 +102,21 @@ test("errors come back as plain English", async () => {
   assert.match((await ask("x", "c6")).errors[0], /Could not start Claude Code/);
   process.env.FELIX_CLAUDE_BIN = path.join(FIXTURES, "fake-claude.mjs");
 });
+
+test("actions wait for Felix: a missing binary or an error result rejects, and History keeps the reason", async () => {
+  const { reserveActions, ACTIONS_ID } = await import("../src/server/runner.ts");
+  tempFelix();
+  process.env.FELIX_CLAUDE_BIN = "/nonexistent/claude";
+  await assert.rejects((await reserveActions()).send("Approved B-1"), /Could not start Claude Code/);
+  process.env.FELIX_CLAUDE_BIN = path.join(FIXTURES, "fake-claude.mjs");
+  process.env.FAKE_CLAUDE_MODE = "error";
+  await assert.rejects((await reserveActions()).send("Approved B-2"), /^Error: Felix stopped/);
+  delete process.env.FAKE_CLAUDE_MODE;
+  await (await reserveActions()).send("Approved B-3");
+  const actions = (await history()).find((c) => c.id === ACTIONS_ID)!;
+  assert.deepEqual(actions.messages.map((m) => m.text.slice(0, 33)), [
+    "Approved B-1", "Felix did not answer: Could not s",
+    "Approved B-2", "Noted: Approved B-2. Resuming tha", "Felix did not answer: Felix stopp",
+    "Approved B-3", "Noted: Approved B-3. Resuming tha",
+  ]);
+});
