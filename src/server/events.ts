@@ -45,8 +45,16 @@ export function parseLines(text: string): FelixEvent[] {
   return out;
 }
 
+let reading: Promise<unknown> = Promise.resolve();
+/** All events so far. Reads run one at a time: two at once would both add the same new lines. */
+export function readEvents(): Promise<FelixEvent[]> {
+  const p = reading.then(readNew);
+  reading = p.catch(() => {});
+  return p;
+}
+
 /** New lines since the last read. Starts over when the file is replaced or truncated. */
-export async function readEvents(): Promise<FelixEvent[]> {
+async function readNew(): Promise<FelixEvent[]> {
   const file = path.join(dashDir(), FILE);
   const st = await fs.stat(file).catch(() => null);
   if (!st) {

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { decide, loadApprovals, parseBlocks, readDetails, setStatus } from "../src/server/approvals.ts";
-import { REAL_FELIX, tempFelix } from "./helpers.ts";
+import { decide, loadApprovals, parseBlocks, readDetails, setStatus, visibleApprovals } from "../src/server/approvals.ts";
+import { FIXTURES, REAL_FELIX, tempFelix } from "./helpers.ts";
 
 const ID = "B-20261126-dec-invoices";
 
@@ -59,7 +59,15 @@ test("setStatus refuses unknown, non-pending and duplicated ids", () => {
   assert.throws(() => setStatus(dup, "B-20261125-notes-app", "approved"), (e: any) => e.status === 409 && /more than once/.test(e.message));
 });
 
-const fakeClaim = (sent: string[]) => async () => ({ send: async (m: string) => void sent.push(m), release: () => sent.push("released") });
+/** A runner stand-in: records each message; the run ends when `end` resolves (default: at once, with no error). */
+const fakeClaim = (sent: string[], end: Promise<string | undefined> = Promise.resolve(undefined)) => async () => ({
+  send: async (m: string) => (sent.push(m), { ended: end }),
+  release: () => sent.push("released"),
+});
+const told = async (...args: Parameters<typeof decide>) => assert.equal(await (await decide(...args)).settled, true);
+const sentFile = (f: string) => path.join(f, ".dashboard/sent-approvals.json");
+const records = (f: string) => JSON.parse(fs.readFileSync(sentFile(f), "utf8"));
+const S = "S-20261125-fixture-accounts";
 
 test("decide on Felix's file: atomic rewrite, mode kept, then 'Approved {id}'", async () => {
   const f = tempFelix();
@@ -67,7 +75,7 @@ test("decide on Felix's file: atomic rewrite, mode kept, then 'Approved {id}'", 
   fs.chmodSync(file, 0o640);
   const before = fs.readFileSync(file);
   const sent: string[] = [];
-  await decide(ID, "approved", fakeClaim(sent));
+  await told(ID, "approved", fakeClaim(sent));
   assert.deepEqual(sent, [`Approved ${ID}`]);
   const after = fs.readFileSync(file);
   assert.equal(after.toString("latin1"), setStatus(before.toString("latin1"), ID, "approved"));
@@ -84,8 +92,8 @@ test("decide on a Swify id never writes Swify's file and tells Felix '(Swify)'",
   const swify = path.join(f, "swify/memory/blockers.md");
   const before = fs.readFileSync(swify);
   const sent: string[] = [];
-  await decide("S-20261125-fixture-accounts", "rejected", fakeClaim(sent));
-  assert.deepEqual(sent, ["Rejected S-20261125-fixture-accounts (Swify)"]);
+  await told(S, "rejected", fakeClaim(sent));
+  assert.deepEqual(sent, [`Rejected ${S} (Swify)`]);
   assert.deepEqual(fs.readFileSync(swify), before);
 });
 
@@ -120,35 +128,170 @@ test("details_path resolves inside FELIX_DIR only (.md, no secrets)", async () =
 });
 
 const failingClaim = (sent: string[], why = "Could not start Claude Code.") => async () => ({
-  send: async (m: string) => {
+  send: async (m: string): Promise<{ ended: Promise<string | undefined> }> => {
     sent.push(m);
     throw new Error(why);
   },
   release: () => {},
 });
+/** A run end the test controls: resolve with an error text (Felix stopped later) or undefined (finished fine). */
+function later() {
+  let end!: (err?: string) => void;
+  const p = new Promise<string | undefined>((r) => (end = r));
+  return { p, end };
+}
+const visible = async (id: string) => (await visibleApprovals()).find((a) => a.id === id);
 
-test("telling Felix fails: Felix's status stays saved, 502 with resend; resend sends once, then refuses", async () => {
+test("telling Felix fails at once: status stays saved, item comes back unsent; resend sends once, then refuses", async () => {
   const f = tempFelix();
   const file = path.join(f, "memory/blockers.md");
   const sent: string[] = [];
-  await assert.rejects(decide(ID, "approved", failingClaim(sent)), (e: any) => e.status === 502 && e.resend === true && /^Status saved, but Felix was not told: Could not start/.test(e.message));
+  await assert.rejects(decide(ID, "approved", failingClaim(sent)), (e: any) => e.status === 502 && e.resend === true && e.message === "Status saved, but Felix was not told. Could not start Claude Code.");
   assert.match(fs.readFileSync(file, "utf8"), /status: approved {6}#/);
-  assert.ok(!fs.existsSync(path.join(f, ".dashboard/sent-approvals.json")));
+  assert.deepEqual((await visible(ID))!.unsent, { decision: "approved", error: "Status saved, but Felix was not told. Could not start Claude Code." });
   await assert.rejects(decide(ID, "rejected", fakeClaim(sent), true), (e: any) => e.status === 409, "resend must match the saved decision");
-  await decide(ID, "approved", fakeClaim(sent), true);
+  await told(ID, "approved", fakeClaim(sent), true);
   assert.deepEqual(sent, [`Approved ${ID}`, `Approved ${ID}`]);
   assert.match(fs.readFileSync(file, "utf8"), /status: approved {6}#/, "resend does not write again");
+  assert.equal(await visible(ID), undefined);
+  assert.equal(records(f)[ID].state, "sent");
   await assert.rejects(decide(ID, "approved", fakeClaim(sent), true), (e: any) => e.status === 409 && /already sent/.test(e.message));
 });
 
-test("Swify: a failed send saves nothing; a sent id is remembered in .dashboard, not in an event window", async () => {
+test("resend is refused for an id with no failed send, e.g. one approved outside the dashboard", async () => {
   const f = tempFelix();
-  const S = "S-20261125-fixture-accounts";
+  const before = fs.readFileSync(path.join(f, "memory/blockers.md"));
   const sent: string[] = [];
-  await assert.rejects(decide(S, "approved", failingClaim(sent, "Felix stopped: usage limit reached")), (e: any) => e.status === 502 && !e.resend && /usage limit/.test(e.message));
-  await decide(S, "approved", fakeClaim(sent));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f, ".dashboard/sent-approvals.json"), "utf8"))[S].decision, "approved");
+  for (const id of ["B-20261120-old", ID, S]) {
+    await assert.rejects(decide(id, "approved", fakeClaim(sent), true), (e: any) => e.status === 409 && /no failed send/.test(e.message), id);
+  }
+  assert.deepEqual(sent, []);
+  assert.deepEqual(fs.readFileSync(path.join(f, "memory/blockers.md")), before);
+  assert.ok(!fs.existsSync(sentFile(f)));
+});
+
+test("Swify, Felix fails later: 'sending' until the run ends, then back as unsent; Swify's file never changes", async () => {
+  const f = tempFelix();
+  const swify = fs.readFileSync(path.join(f, "swify/memory/blockers.md"));
+  const sent: string[] = [];
+  const run = later();
+  const { settled } = await decide(S, "approved", fakeClaim(sent, run.p));
+  assert.equal((await visible(S))!.sending, true, "shows as sending while Felix works");
+  assert.equal(records(f)[S].state, "sending");
+  await assert.rejects(decide(S, "approved", fakeClaim(sent)), (e: any) => e.status === 409 && /right now/.test(e.message));
+  run.end("Felix stopped: Usage limit reached");
+  assert.equal(await settled, false);
+  const a = (await visible(S))!;
+  assert.ok(!a.sending);
+  assert.deepEqual(a.unsent, { decision: "approved", error: "Felix did not finish. Felix stopped: Usage limit reached." });
+  assert.deepEqual(fs.readFileSync(path.join(f, "swify/memory/blockers.md")), swify);
+  await told(S, "approved", fakeClaim(sent), true);
+  assert.equal(await visible(S), undefined);
+  assert.deepEqual(sent, [`Approved ${S} (Swify)`, `Approved ${S} (Swify)`]);
+  assert.deepEqual(fs.readFileSync(path.join(f, "swify/memory/blockers.md")), swify);
+});
+
+test("Swify, Felix finishes later: hidden only once the run ends with no error", async () => {
+  const f = tempFelix();
+  const run = later();
+  const { settled } = await decide(S, "rejected", fakeClaim([], run.p));
+  assert.equal((await visible(S))!.sending, true);
+  run.end(undefined);
+  assert.equal(await settled, true);
+  assert.equal(await visible(S), undefined);
+  assert.equal(records(f)[S].state, "sent");
+  await assert.rejects(decide(S, "approved", fakeClaim([])), (e: any) => e.status === 409 && /already sent/.test(e.message));
+});
+
+test("Felix's item, Felix fails later: status stays saved, item comes back unsent with Tell Felix again", async () => {
+  tempFelix();
+  const run = later();
+  const { settled } = await decide(ID, "approved", fakeClaim([], run.p));
+  assert.equal((await visible(ID))!.sending, true);
+  run.end("Claude Code exited with code 1.");
+  assert.equal(await settled, false);
+  assert.deepEqual((await visible(ID))!.unsent, { decision: "approved", error: "Status saved, but Felix did not finish. Claude Code exited with code 1." });
+});
+
+test("Swify: a failed send at once is marked unsent; approving again works, then the id is remembered", async () => {
+  const f = tempFelix();
+  const sent: string[] = [];
+  await assert.rejects(decide(S, "approved", failingClaim(sent, "Felix stopped: usage limit reached")), (e: any) => e.status === 502 && e.resend === true && e.message === "Felix was not told. Felix stopped: usage limit reached.");
+  assert.equal((await visible(S))!.unsent!.decision, "approved");
+  await told(S, "approved", fakeClaim(sent));
+  assert.equal(records(f)[S].decision, "approved");
   await assert.rejects(decide(S, "rejected", fakeClaim(sent)), (e: any) => e.status === 409 && /already sent/.test(e.message));
+});
+
+test("a send the server never finished (it restarted) shows as unsent, and resend works", async () => {
+  const f = tempFelix();
+  fs.writeFileSync(sentFile(f), JSON.stringify({ [S]: { decision: "approved", created: "2026-11-25T00:00:00.000Z", state: "sending", at: "2026-11-25T10:00:00.000Z", pid: -1 } }));
+  assert.deepEqual((await visible(S))!.unsent, { decision: "approved", error: "Felix did not finish. The dashboard stopped while Felix was working." });
+  await told(S, "approved", fakeClaim([]), true);
+  assert.equal(await visible(S), undefined);
+});
+
+test("a reopened item shows again: Felix's back to pending, or Swify's with a new created date", async () => {
+  const f = tempFelix();
+  await told(ID, "approved", fakeClaim([]));
+  await told(S, "approved", fakeClaim([]));
+  assert.equal(await visible(ID), undefined);
+  assert.equal(await visible(S), undefined);
+  const felixFile = path.join(f, "memory/blockers.md");
+  fs.writeFileSync(felixFile, fs.readFileSync(felixFile, "utf8").replace("status: approved      #", "status: pending      #"));
+  const swifyFile = path.join(f, "swify/memory/blockers.md");
+  fs.writeFileSync(swifyFile, fs.readFileSync(swifyFile, "utf8").replace("created: 2026-11-25", "created: 2026-11-27"));
+  assert.equal((await visible(ID))!.status, "pending");
+  assert.equal((await visible(S))!.status, "pending");
+  const sent: string[] = [];
+  await told(ID, "rejected", fakeClaim(sent));
+  await told(S, "rejected", fakeClaim(sent));
+  assert.deepEqual(sent, [`Rejected ${ID}`, `Rejected ${S} (Swify)`]);
+});
+
+test("a damaged sent-approvals.json: plain message naming the file, and nothing is written or sent", async () => {
+  const f = tempFelix();
+  const felixFile = path.join(f, "memory/blockers.md");
+  const before = fs.readFileSync(felixFile);
+  for (const bad of ["{not json", "[]", "null"]) {
+    fs.mkdirSync(path.dirname(sentFile(f)), { recursive: true });
+    fs.writeFileSync(sentFile(f), bad);
+    const sent: string[] = [];
+    const named = (e: any) => e.status === 500 && /\.dashboard\/sent-approvals\.json/.test(e.message) && /nothing was changed/.test(e.message);
+    await assert.rejects(decide(ID, "approved", fakeClaim(sent)), named, bad);
+    await assert.rejects(decide(S, "approved", fakeClaim(sent)), named, bad);
+    await assert.rejects(visibleApprovals(), named, bad);
+    assert.deepEqual(sent, [], "runner never claimed");
+    assert.deepEqual(fs.readFileSync(felixFile), before);
+    assert.equal(fs.readFileSync(sentFile(f), "utf8"), bad);
+  }
+});
+
+test("real runner and fake claude: failing after 8.5 s marks unsent; succeeding after 8.5 s marks sent", { timeout: 40_000 }, async () => {
+  const { reserveActions } = await import("../src/server/runner.ts");
+  const f = tempFelix();
+  process.env.FELIX_CLAUDE_BIN = path.join(FIXTURES, "fake-claude.mjs");
+  process.env.FAKE_CLAUDE_WAIT = "8500";
+  try {
+    process.env.FAKE_CLAUDE_ERROR = "Usage limit reached";
+    let t = Date.now();
+    const fail = await decide(S, "approved", () => reserveActions());
+    assert.ok(Date.now() - t >= 7900, "answers after the 8 s window");
+    assert.equal((await visible(S))!.sending, true);
+    assert.equal(await fail.settled, false);
+    assert.equal((await visible(S))!.unsent!.error, "Felix did not finish. Felix stopped: Usage limit reached.");
+    delete process.env.FAKE_CLAUDE_ERROR;
+    t = Date.now();
+    const ok = await decide(S, "approved", () => reserveActions(), true);
+    assert.ok(Date.now() - t >= 7900);
+    assert.equal((await visible(S))!.sending, true);
+    assert.equal(await ok.settled, true);
+    assert.equal(await visible(S), undefined);
+    assert.equal(records(f)[S].state, "sent");
+  } finally {
+    delete process.env.FAKE_CLAUDE_WAIT;
+    delete process.env.FAKE_CLAUDE_ERROR;
+  }
 });
 
 test("details_path follows Felix's deny rules, including .env.* names", async () => {

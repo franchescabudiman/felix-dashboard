@@ -50,10 +50,13 @@ const mock: ApprovalsSource = {
 const real: ApprovalsSource = {
   pending: () => getJson<Approval[]>("/api/approvals"),
   async decide(id, decision, resend = false) {
-    const r = await postJson<{ sent: string }>("/api/approvals/decide", { id, decision, resend, model: modelAlias() });
-    emit("approvals");
-    emit("conversations");
-    return r.sent;
+    try {
+      return (await postJson<{ sent: string }>("/api/approvals/decide", { id, decision, resend, model: modelAlias() })).sent;
+    } finally {
+      // Refresh now on any outcome: a failed send comes back marked unsent.
+      emit("approvals");
+      emit("conversations");
+    }
   },
   async details(a) {
     if (!a.detailsPath) return null;

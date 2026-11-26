@@ -57,6 +57,15 @@ test("tails the file: only new lines, restart on truncation", async () => {
   assert.equal((await readEvents()).length, 1);
 });
 
+test("reads at the same moment never count a new line twice", async () => {
+  tempFelix();
+  const n = (await readEvents()).length;
+  await appendEvent({ event: "approval_decided", id: "B-once", decision: "approved" });
+  const all = await Promise.all([readEvents(), readEvents(), readEvents(), readEvents(), readEvents()]);
+  for (const ev of all) assert.equal(ev.filter((e) => e.id === "B-once").length, 1);
+  assert.equal((await readEvents()).length, n + 1);
+});
+
 const HOOK = path.join(REAL_FELIX, "scripts/dashboard-event.js");
 test("Felix's hook script turns real hook payloads into the events above", { skip: !fs.existsSync(HOOK) }, () => {
   // Copy the script into a throwaway Felix folder so the test never writes into Felix's real one.

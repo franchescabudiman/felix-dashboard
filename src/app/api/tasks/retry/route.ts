@@ -21,12 +21,11 @@ export async function POST(req: Request) {
     const last = retried.get(id) ?? 0;
     if (Date.now() - last < GUARD_MS) throw httpError(409, `Felix was already asked to retry this ${Math.max(1, Math.round((Date.now() - last) / 60_000))} min ago.`);
     const r = await reserveActions(MODELS.includes(String(b.model)) ? String(b.model) : undefined);
-    try {
-      await r.send(`Retry the failed task "${t.name}" (${t.agent}).`);
-    } catch (e) {
-      throw httpError(502, `Felix was not told: ${(e as Error).message}`);
-    }
+    const sent = await r.send(`Retry the failed task "${t.name}" (${t.agent}).`).catch((e: Error) => {
+      throw httpError(502, `Felix was not told: ${e.message}`);
+    });
     retried.set(id, Date.now());
+    void sent.ended.then((err) => err && retried.delete(id)); // Felix stopped later, so allow another retry
     return Response.json({ ok: true });
   } catch (e) {
     return errorResponse(e);

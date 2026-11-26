@@ -122,28 +122,84 @@ export async function findApproval(id: string): Promise<RealApproval> {
 }
 
 /**
+ * What the dashboard told Felix, per approval id. Swify's file never changes here, so this is its only record.
+ * "sending": Felix is working on it (pid = this server); "sent": the run ended with no error; "unsent": it failed.
+ */
+const SENT = "sent-approvals.json";
+export interface SentRecord { decision: Decision; created: string; state: "sending" | "sent" | "unsent"; at: string; pid: number; error?: string }
+type Sent = Record<string, SentRecord>;
+
+export async function readSent(): Promise<Sent> {
+  let v: unknown;
+  try {
+    v = await readDash<unknown>(SENT, {});
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;
+  }
+  if (v && typeof v === "object" && !Array.isArray(v)) return v as Sent;
+  throw httpError(500, `The file .dashboard/${SENT} in Felix's folder is damaged (it is not valid JSON), so nothing was changed. Fix that file, then try again.`);
+}
+
+/** The record for this round of the approval: same created date and, in Felix's file, the status still matches. A reopened item gets none. */
+function recordFor(sent: Sent, a: RealApproval): SentRecord | undefined {
+  const r = sent[a.id];
+  if (!r || r.created !== a.created || (a.origin === "felix" && a.status !== r.decision)) return undefined;
+  if (r.state === "sending" && r.pid !== process.pid) return { ...r, state: "unsent", error: failed(a, "Felix did not finish.", "The dashboard stopped while Felix was working.") };
+  return r;
+}
+
+const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
+/** Plain-English reason a send did not go through; for Felix's file the status is already saved. */
+const failed = (a: RealApproval, head: string, why: string) => `${a.origin === "felix" ? `Status saved, but ${head}` : head} ${sentence(why)}`;
+
+/** Items that need Franchesca: pending and not yet told, being told right now (`sending`), or failed to tell (`unsent`). */
+export async function visibleApprovals() {
+  const [{ items }, sent] = await Promise.all([loadApprovals(), readSent()]);
+  return items.flatMap((a) => {
+    const r = recordFor(sent, a);
+    if (r?.state === "sending") return [{ ...a, sending: true }];
+    if (r?.state === "unsent") return [{ ...a, unsent: { decision: r.decision, error: r.error ?? "Felix was not told." } }];
+    return a.status === "pending" && !r ? [a] : [];
+  });
+}
+
+let writing: Promise<unknown> = Promise.resolve();
+/** Saves one record. Writes run one at a time so two updates never drop each other. */
+function mark(a: RealApproval, decision: Decision, state: SentRecord["state"], error?: string) {
+  const p = writing.then(async () => {
+    const r: SentRecord = { decision, created: a.created, state, at: new Date().toISOString(), pid: process.pid, ...(error ? { error } : {}) };
+    await writeDash(SENT, { ...(await readSent()), [a.id]: r });
+  });
+  writing = p.catch(() => {});
+  return p;
+}
+
+/**
  * Approve or reject. Felix's file: rewrite that block's status in place (atomic), then tell Felix.
  * Swify's file: never written; only tell Felix "Approved {id} (Swify)" so it relays to Swify Manager.
  * `claim` reserves the agent runner first, so nothing is written when Felix is busy.
+ * Returns once Felix is clearly working; `settled` resolves when the run is over (true = told, false = failed and marked unsent).
+ * `resend`: only for an id marked unsent with the same decision; sends again without writing Felix's file.
+ * Throws 502 when Felix could not be told (Felix's status stays saved); `resend: true` means the unsent mark was saved.
  */
-/** Ids Felix was told about, so nothing is sent twice (Swify's file never changes here, so this is its only record). */
-const SENT = "sent-approvals.json";
-export const readSent = () => readDash<Record<string, { decision: Decision; at: string }>>(SENT, {});
-
-/**
- * `resend`: Felix's status was saved earlier but telling Felix failed; send the message again without writing.
- * Throws 502 with `resend: true` when the status is saved but Felix could not be told.
- */
-export async function decide(id: string, decision: Decision, claim: () => Promise<{ send(message: string): Promise<void>; release(): void }>, resend = false) {
+export async function decide(
+  id: string,
+  decision: Decision,
+  claim: () => Promise<{ send(message: string): Promise<{ ended: Promise<string | undefined> }>; release(): void }>,
+  resend = false,
+) {
   const a = await findApproval(id);
-  const sent = await readSent();
-  if (sent[id]) throw httpError(409, `${id} was already sent to Felix (${sent[id].decision}).`);
-  const rewrite = a.origin === "felix" && !(resend && a.status === decision);
+  const r = recordFor(await readSent(), a);
+  if (r?.state === "sending") throw httpError(409, `${id} is being sent to Felix right now.`);
+  if (r?.state === "sent") throw httpError(409, `${id} was already sent to Felix (${r.decision}).`);
+  if (resend && !(r?.state === "unsent" && r.decision === decision)) throw httpError(409, `There is no failed send of ${id} to repeat.`);
+  const rewrite = a.origin === "felix" && !resend;
   if (rewrite && a.status !== "pending") throw httpError(409, `${id} is already ${a.status}, not pending.`);
   if (a.origin === "swify" && a.status !== "pending") throw httpError(409, `${id} is already ${a.status} in Swify's file.`);
   const runner = await claim();
   const word = decision === "approved" ? "Approved" : "Rejected";
   try {
+    await mark(a, decision, "sending");
     if (rewrite) {
       const file = await realInside(BLOCKER_FILES.felix);
       if (!file) throw httpError(404, "Felix's blockers file is missing.");
@@ -153,17 +209,22 @@ export async function decide(id: string, decision: Decision, claim: () => Promis
     }
   } catch (e) {
     runner.release();
-    throw e;
+    throw e; // a leftover "sending" mark is inert: Felix's status is still pending, so the mark no longer matches
   }
+  let ended: Promise<string | undefined>;
   try {
-    await runner.send(a.origin === "felix" ? `${word} ${id}` : `${word} ${id} (Swify)`);
+    ({ ended } = await runner.send(a.origin === "felix" ? `${word} ${id}` : `${word} ${id} (Swify)`));
   } catch (e) {
-    const why = (e as Error).message;
-    if (a.origin === "felix") throw Object.assign(httpError(502, `Status saved, but Felix was not told: ${why}`), { resend: true });
-    throw httpError(502, `Felix was not told: ${why} Nothing was saved, so you can try again.`);
+    const msg = failed(a, "Felix was not told.", (e as Error).message);
+    const saved = await mark(a, decision, "unsent", msg).then(() => true, () => false);
+    throw Object.assign(httpError(502, msg), saved ? { resend: true } : {});
   }
-  await writeDash(SENT, { ...(await readSent()), [id]: { decision, at: new Date().toISOString() } });
-  return a;
+  // "sent" only once the run is over with no error; a late failure brings the item back as unsent.
+  const settled = ended.then(async (err) => {
+    await mark(a, decision, err ? "unsent" : "sent", err && failed(a, "Felix did not finish.", err));
+    return !err;
+  }).catch(() => false);
+  return { approval: a, settled };
 }
 
 /** Markdown of an approval's details_path: must be a .md file inside Felix's folder, never a secrets folder. */

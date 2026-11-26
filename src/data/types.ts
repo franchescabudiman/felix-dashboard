@@ -29,6 +29,10 @@ export interface Approval {
   detailsPath?: string;
   /** What the Review view shows. */
   review?: { recipients: string[]; drafts: string[]; attachments: string[]; recommendation: string };
+  /** Live only: Felix was told and is still working on it. */
+  sending?: boolean;
+  /** Live only: telling Felix failed; "Tell Felix again" resends `decision`. */
+  unsent?: { decision: "approved" | "rejected"; error: string };
 }
 
 export type SubagentStatus = "running" | "waiting" | "done" | "failed";

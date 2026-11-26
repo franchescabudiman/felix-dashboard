@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { approvals, calendar, subagents, useSource } from "@/data";
-import type { Subagent } from "@/data";
+import type { Approval, Subagent } from "@/data";
 import { formatClock, formatElapsed } from "@/lib/time";
 
 function Card({ title, corner, children, className = "" }: { title: string; corner?: ReactNode; children: ReactNode; className?: string }) {
@@ -50,29 +50,23 @@ export function ApprovalCard() {
   const { data, error } = useSource(() => approvals.pending(), "approvals");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
-  const [resend, setResend] = useState<(() => void) | null>(null);
+  const [note, setNote] = useState<{ id: string; title: string; text: string } | null>(null);
   const top = data?.[0];
 
-  const decide = async () => {
-    if (!top) return;
+  const decide = async (a: Approval, decision: "approved" | "rejected", resend = false) => {
     setBusy(true);
-    const send = async (id: string, again: boolean) => {
-      try {
-        setNote(`Sent Felix “${await approvals.decide(id, "approved", again)}”.`);
-        setResend(null);
-      } catch (e) {
-        setNote((e as Error).message);
-        setResend((e as { resend?: boolean }).resend ? () => () => void send(id, true) : null);
-      }
-    };
     try {
-      await send(top.id, false);
+      setNote({ id: a.id, title: a.title, text: `Sent Felix “${await approvals.decide(a.id, decision, resend)}”.` });
+    } catch (e) {
+      setNote({ id: a.id, title: a.title, text: (e as Error).message });
     } finally {
       setBusy(false);
       setConfirming(false);
     }
   };
+  // An item's own sending or failed state replaces its note; a note about another item names that item.
+  const own = note && data?.find((a) => a.id === note.id);
+  const noteText = !note || own?.sending || own?.unsent ? "" : note.id === top?.id ? note.text : `${note.title}: ${note.text}`;
 
   return (
     <Card title="Needs approval" corner={data?.length ? <span className="text-plum-bar">{data.length}</span> : undefined}>
@@ -81,7 +75,7 @@ export function ApprovalCard() {
           <div role="group" aria-label="Confirm approval">
             <p className="text-[14px] leading-snug">{top.action}</p>
             <div className="mt-3.5 flex gap-2">
-              <button type="button" onClick={decide} disabled={busy} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white disabled:opacity-60">
+              <button type="button" onClick={() => decide(top, "approved")} disabled={busy} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white disabled:opacity-60">
                 {top.amount ? `Confirm · $${top.amount.toLocaleString("en-US")}` : "Confirm"}
               </button>
               <button type="button" onClick={() => setConfirming(false)} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">
@@ -93,16 +87,19 @@ export function ApprovalCard() {
           <>
             <h3 className="-mt-1 text-[13.5px] font-normal leading-snug">{top.title}</h3>
             <p className="mt-1 text-[12.5px] text-ink-3">{top.summary}</p>
-            {note && (
-              <p role="status" className="mt-1 text-[12.5px] text-accent-text">
-                {note}
-                {resend && <> <button type="button" onClick={resend} className="underline underline-offset-4">Tell Felix again</button></>}
-              </p>
-            )}
+            {top.sending && <p role="status" className="mt-1 text-[12.5px] text-accent-text">Sending to Felix. The reply goes to History.</p>}
+            {top.unsent && <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{top.unsent.error}</p>}
+            {noteText && <p role="status" className="mt-1 text-[12.5px] text-accent-text">{noteText}</p>}
             <div className="mt-3 flex gap-2">
-              <button type="button" onClick={() => setConfirming(true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white">
-                Approve
-              </button>
+              {top.unsent ? (
+                <button type="button" disabled={busy} onClick={() => decide(top, top.unsent!.decision, true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white disabled:opacity-60">
+                  Tell Felix again
+                </button>
+              ) : !top.sending && (
+                <button type="button" onClick={() => setConfirming(true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white">
+                  Approve
+                </button>
+              )}
               <Link href="/agent" className="grid h-[30px] place-items-center rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">
                 Review
               </Link>
@@ -110,10 +107,7 @@ export function ApprovalCard() {
           </>
         )
       ) : data ? (
-        <Quiet>
-          {note || "Nothing waiting on you."}
-          {resend && <> <button type="button" onClick={resend} className="text-accent-text underline underline-offset-4">Tell Felix again</button></>}
-        </Quiet>
+        <Quiet>{noteText || "Nothing waiting on you."}</Quiet>
       ) : error ? (
         <Problem error={error} />
       ) : null}

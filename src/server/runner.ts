@@ -233,10 +233,18 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
 export async function reserveActions(model?: string) {
   const r = await reserve();
   return {
-    /** Starts the run and waits until Felix is clearly working; throws the reason if it fails first. */
+    /**
+     * Starts the run and waits until Felix is clearly working; throws the reason if it fails first.
+     * `ended` resolves when the run is over: with the error if Felix stopped later, else undefined.
+     */
     send: async (message: string) => {
       const run = await r.start({ message, conversationId: ACTIONS_ID, model, title: "Approvals and retries" });
+      let error: string | undefined;
+      run.subscribe((c) => {
+        if (c.t === "error") error ??= c.v;
+      });
       await run.ready;
+      return { ended: run.exited.then(() => error) };
     },
     release: r.release,
   };

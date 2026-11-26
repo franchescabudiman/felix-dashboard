@@ -2,7 +2,8 @@
 // Stand-in for `claude -p --output-format stream-json --verbose --include-partial-messages` in tests and screenshots.
 // Never calls a model. Emits the same line types Claude Code 2.1.x does (system init, stream_event deltas,
 // a subagent line with parent_tool_use_id, assistant, rate_limit_event, result).
-// Env: FAKE_CLAUDE_MODE=slow|error|crash, FAKE_CLAUDE_DELAY (ms per word), FAKE_CLAUDE_LOG (append argv, cwd, stdin as JSON).
+// Env: FAKE_CLAUDE_MODE=slow|error|crash, FAKE_CLAUDE_DELAY (ms per word), FAKE_CLAUDE_LOG (append argv, cwd, stdin as JSON),
+// FAKE_CLAUDE_WAIT (ms to wait before the result line), FAKE_CLAUDE_ERROR (end with this error, e.g. "Usage limit reached").
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 
@@ -33,5 +34,6 @@ ev({ type: "content_block_stop", index: 0 });
 ev({ type: "message_stop" });
 out({ type: "assistant", message: { id: "msg_fake", role: "assistant", content: [{ type: "text", text: reply }] }, parent_tool_use_id: null, uuid: randomUUID(), session_id });
 out({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: 1795708800 }, uuid: randomUUID(), session_id });
-if (mode === "error") out({ type: "result", subtype: "error_during_execution", is_error: true, result: "", session_id, uuid: randomUUID(), duration_ms: 10, num_turns: 1 });
+await sleep(Number(process.env.FAKE_CLAUDE_WAIT ?? 0));
+if (mode === "error" || process.env.FAKE_CLAUDE_ERROR) out({ type: "result", subtype: "error_during_execution", is_error: true, result: process.env.FAKE_CLAUDE_ERROR ?? "", session_id, uuid: randomUUID(), duration_ms: 10, num_turns: 1 });
 else out({ type: "result", subtype: "success", is_error: false, result: reply, session_id, uuid: randomUUID(), duration_ms: 50, duration_api_ms: 40, num_turns: 1, stop_reason: "end_turn", total_cost_usd: 0 });
