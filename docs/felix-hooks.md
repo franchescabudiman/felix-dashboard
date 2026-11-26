@@ -96,3 +96,9 @@ the numbers "est.".
 1. Open Claude Code in `~/felix`, send any message that uses a subagent.
 2. `tail -3 ~/felix/.dashboard/events.jsonl` shows new lines.
 3. Dashboard -> Settings -> Connected sources: Tasks, Subagents, Activity and Stats show "Healthy".
+
+## 5. Models
+
+Messages, approvals, retries and scheduled jobs run the orchestrator with `--model sonnet` unless Settings picks
+another model. Subagents keep the models Felix's Triage loop chooses: the dashboard never sets a subagent model and
+removes `CLAUDE_CODE_SUBAGENT_MODEL` from the environment it starts Claude Code with.

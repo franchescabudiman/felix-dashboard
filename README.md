@@ -1,11 +1,27 @@
-# F.E.L.I.X. dashboard (Phase 3)
+# F.E.L.I.X. dashboard (Phase 3b: cloud and Mac)
 
-Personal dashboard that fronts Felix, Franchesca's Claude Code agent. Phase 3 adds the local Felix server: every panel now has a real source (approvals, conversation, tasks, subagents, activity, stats, schedules, calendar, usage), and Settings shows each source's health. See `BRIEF.md` for the full plan.
+Personal dashboard that fronts Felix, Franchesca's Claude Code agent. It runs in two places: **Cloud** (default, a
+private website and phone app that works with the Mac off) and **This Mac** (the Phase 3 local server). Every panel
+reads the same kind of data either way. See `BRIEF.md` for the full plan and `docs/cloud-deploy.md` for the cloud setup.
+
+## How to use (plain English)
+- **On your phone:** open the cloud address, sign in with the emailed code, then Share → Add to Home Screen. It opens
+  like an app.
+- **Approve or reject:** Agent page (or Home's Needs approval card). Approve asks for a second tap that shows exactly
+  what happens. In the cloud, the item then says "Approved and saved. Felix sees it at its next turn.", and later "Felix picked it up."
+  On the Mac, Felix is told right away.
+- **Ask Felix:** type on Home. In the cloud the answer appears in the same panel when Felix has written it (with a link
+  to Felix's session while it works). Without the optional routine, your message waits for Felix's next turn.
+- **Manual work:** when cloud Felix needs your Mac (an app, a logged-in browser), it shows under Agent as "Manual work ·
+  needs your Mac". It waits until your Mac's Felix picks it up. On the Mac's dashboard, "Run on this Mac" starts it at
+  once.
+- **Switch:** Settings → Where Felix runs → Cloud or This Mac. This Mac can only be picked on the Mac's own dashboard
+  while its server runs.
 
 ## How to run
 1. `npm install`
 2. `FELIX_DIR=~/felix npm run build && FELIX_DIR=~/felix npm run start`, then open http://localhost:3000 (or `npm run dev` while working on it).
-3. Settings -> Demo data off switches every panel to Felix's real data. Each panel can also be switched on its own under Connected sources.
+3. Settings -> Where Felix runs -> This Mac, and Demo data off, switches every panel to Felix's real data on this Mac. Each panel can also be switched on its own under Connected sources.
 
 The server listens on 127.0.0.1 only. It is the only part that reads Felix's files or runs Claude Code; the page itself only talks to it.
 
@@ -14,7 +30,7 @@ The server listens on 127.0.0.1 only. It is the only part that reads Felix's fil
 - `FELIX_CLAUDE_BIN` full path to `claude` if it is not on the PATH (also used by tests to point at a fake).
 - `FELIX_ICAL_URL` optional: the private calendar link. Normally you paste it in Settings instead; it is saved to `~/felix/.dashboard/calendar.json` (only you can read it) and never sent to the page.
 
-## Using it
+## Using it on this Mac
 - **Ask:** type on Home and press Enter (Cmd+K jumps to the box). Felix's reply streams in. Each conversation keeps its own Claude Code session, so follow-ups continue it; "New" starts a fresh one; History lists past ones. Sending again or pressing "New" stops a reply that is still running. Only one reply runs at a time.
 - **Approve or reject:** Home's Needs approval card and the Agent page read the approval blocks in `memory/blockers.md` and `swify/memory/blockers.md`. Approve always asks for a second tap that shows exactly what will happen and the amount. It then sets `status: approved` in Felix's file (only that one line changes) and sends Felix "Approved {id}". Swify's file is never edited: for a Swify item Felix gets "Approved {id} (Swify)" and passes it to Swify Manager. While Felix works on it, the item shows "Sending to Felix"; it leaves the list only when Felix's run ends with no error. If Felix could not be told, or stopped later (Claude Code missing, not logged in, usage limit), the item comes back with the reason and a "Tell Felix again" button, which resends the same decision without writing again (for Felix's own items the status is already saved). What was sent is kept in `.dashboard/sent-approvals.json` in Felix's folder; if Felix reopens an item (status back to pending, or a new created date), it shows again. Felix's replies, and any reason it did not answer, appear in History under "Approvals and retries".
 - **Retry** on a failed task asks Felix to run it again (once per task every 10 minutes).
@@ -29,7 +45,8 @@ Panels refresh by themselves when Felix's files change (file watching, no pollin
 The dashboard only runs Claude Code when you send a message, press Approve, Reject or Retry, or a schedule you made runs. Panels read plain files. Usage comes from a file Claude Code's status line writes.
 
 ## Tests
-- `npm test` runs the unit tests (approval rewrite, agent stream with a fake `claude`, event log, schedules, iCal, usage). They never call the real model.
+- `npm test` runs the unit tests (approval rewrite, agent stream with a fake `claude`, event log, schedules, iCal, usage, manual work, and the cloud API against a fake GitHub, routine and Access). They never call the real model, GitHub or Cloudflare.
+- Both modes, with screenshots in `review/phase3b/`: see `docs/cloud-deploy.md`, "Testing".
 - Screenshots against fixtures, with the fake `claude`:
   ```
   node scripts/phase3-fixture.mjs /tmp/fx
@@ -48,9 +65,12 @@ The page reads `${FELIX_DIR}/outputs/knowledge-graph/graph.json`, written by `py
 `?orb=listening|thinking|speaking` pins a state. `?particles=N` forces a count. `?adaptive=0` turns off the automatic slow-down. `?bench=1` also measures GPU time per frame. `window.__orbStats()` in the console prints live numbers.
 
 ## Where things are
+- `src/cloud/` the cloud worker: `entry.ts` (Access check, static site, routes), `worker.ts` (the /api/cloud API), `github.ts`, `access.ts`. Built by `scripts/build-cloud.mjs`, deployed by `scripts/deploy-cloud.sh` (only after Franchesca approves).
+- `src/server/parse.ts` the pure parsers both servers share (approval and manual blocks, iCal, graph, usage, event log).
+- `src/server/manual.ts` manual work on the Mac ("Run on this Mac").
 - `src/server/` the local Felix server: `approvals.ts` (blocker blocks, status rewrite), `runner.ts` (Claude Code runs and conversations), `events.ts` (event log), `schedules.ts` and `launchd.ts`, `ical.ts`, `usage.ts`, `watch.ts` (file watchers), `felix-dir.ts` (paths and request checks).
 - `src/app/api/` the routes the page calls. Every route refuses anything that is not from this computer; every write also needs a same-origin JSON POST.
-- `src/data/` one module per panel, each with a `mock` and a `real` source behind one interface.
+- `src/data/` one module per panel, each with a `mock`, a `real` (this Mac) and a `cloud` source behind one interface.
 - `scripts/schedules-launchd.mjs` (`npm run schedules`) rebuilds the launchd jobs from `schedules.json`; on anything but macOS, or with `-- --dry-run`, it only prints them.
 - `docs/felix-hooks.md` the hook and status-line settings Felix adds to its own settings.
 - `src/components/orb/` the particle orb. `src/components/shell/` sidebar, tab bar, top bar. Tokens live in `src/app/globals.css`.

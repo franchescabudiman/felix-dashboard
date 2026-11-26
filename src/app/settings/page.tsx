@@ -5,7 +5,7 @@ import { Section, Select, SettingRow, Toggle } from "@/components/ui";
 import { usage, useSource } from "@/data";
 import { postJson } from "@/data/source";
 import { formatClock } from "@/lib/time";
-import { PANELS, onMac, updateSettings, useDemoActive, useSettings, whereOf, type Panel, type Where } from "@/lib/settings";
+import { PANELS, onMac, updateSettings, useDemoActive, useHydrated, useSettings, whereOf, type Panel, type Where } from "@/lib/settings";
 
 type Health = { ok: boolean; reason: string };
 interface HealthReport { dir: string; ok: boolean; reason?: string; sources?: Partial<Record<Panel, Health>> }
@@ -76,16 +76,20 @@ export default function Settings() {
   const [tick, setTick] = useState(0);
   const where = whereOf(s);
   const [macOk, setMacOk] = useState(false);
+  const [local, setLocal] = useState(false); // set after mount: the server render cannot know the page's address
   useEffect(() => {
+    setLocal(onMac());
     if (onMac()) fetch("/api/health").then((r) => setMacOk(r.ok), () => setMacOk(false));
   }, []);
+  const hydrated = useHydrated();
   useEffect(() => {
+    if (!hydrated) return;
     setFolder(null);
     fetch(where === "mac" ? "/api/health" : "/api/cloud/health").then(async (r) => {
       const j = await r.json();
       setFolder(r.ok ? j : { dir: j.error ?? "Could not be read.", ok: false });
     }).catch(() => setFolder({ dir: "Could not be reached.", ok: false }));
-  }, [tick, where]);
+  }, [hydrated, tick, where]);
   const health = folder?.sources;
   const setLive = (p: Panel, on: boolean) => updateSettings({ live: on ? [...s.live, p] : s.live.filter((x) => x !== p) });
 
@@ -99,7 +103,7 @@ export default function Settings() {
       <div className="mt-6 flex flex-col gap-4">
         <Section title="Where Felix runs">
           <SettingRow label="Felix" hint={where === "cloud"
-            ? `In the cloud: works with your Mac off.${onMac() ? "" : " This Mac can be chosen when you open the dashboard on your Mac."}`
+            ? `In the cloud: works with your Mac off.${local ? "" : " This Mac can be chosen when you open the dashboard on your Mac."}`
             : "On this Mac: its Felix folder and Claude Code."}>
             <WhereSwitch where={where} macOk={macOk} />
           </SettingRow>

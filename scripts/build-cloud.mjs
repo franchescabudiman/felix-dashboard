@@ -31,6 +31,7 @@ const walk = (dir) => {
 walk(site);
 if (!assets["/index.html"] || !assets["/sw.js"] || !assets["/manifest.webmanifest"]) throw new Error("The export is missing index.html, sw.js or the manifest.");
 fs.mkdirSync(dist, { recursive: true });
+fs.writeFileSync(path.join(dist, "package.json"), "{\"type\": \"module\"}\n");
 fs.writeFileSync(path.join(dist, "assets.mjs"), `export default ${JSON.stringify(assets)};\n`);
 // platform "browser": any node:* import in the worker's code fails the build here instead of at Cloudflare.
 await esbuild.build({
@@ -41,4 +42,5 @@ const out = fs.readFileSync(path.join(dist, "_worker.js"));
 const gz = zlib.gzipSync(out).length;
 const mb = (n) => (n / 1048576).toFixed(2);
 console.log(`dist/_worker.js: ${Object.keys(assets).length} files, ${mb(out.length)} MB, ${mb(gz)} MB gzipped (free limit 3 MB)`);
+console.log("Note: this build reuses .next, so run npm run build again before npm start on the Mac.");
 if (gz > 2.9 * 1048576) throw new Error("The worker is too close to Cloudflare's free 3 MB limit. Move the assets to KV (see src/cloud/entry.ts).");

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { modeOf, useSettings, type Panel } from "@/lib/settings";
+import { modeOf, useHydrated, useSettings, type Panel } from "@/lib/settings";
 import { subscribeBus, version, type Topic } from "./bus";
 
 export interface SourceState<T> {
@@ -16,12 +16,14 @@ export interface SourceState<T> {
  */
 export function useSource<T>(fn: () => Promise<T>, topic: Topic, key = ""): SourceState<T> {
   const mode = modeOf(useSettings(), topic as Panel);
+  const hydrated = useHydrated(); // never fetch with the default settings (e.g. the cloud while "This Mac" is chosen)
   const v = useSyncExternalStore(subscribeBus, () => version(topic), () => 0);
   const fnRef = useRef(fn);
   fnRef.current = fn;
   const [state, setState] = useState<SourceState<T>>({ data: undefined, error: undefined, loading: true });
 
   useEffect(() => {
+    if (!hydrated) return;
     let live = true;
     fnRef
       .current()
@@ -30,7 +32,7 @@ export function useSource<T>(fn: () => Promise<T>, topic: Topic, key = ""): Sour
     return () => {
       live = false;
     };
-  }, [mode, v, key]);
+  }, [hydrated, mode, v, key]);
 
   return state;
 }

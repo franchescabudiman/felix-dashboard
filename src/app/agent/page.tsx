@@ -79,7 +79,7 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
   return (
     <section className="rounded-xl border border-[#2c2142] bg-[#100c18] p-[18px]">
       <div className="flex items-baseline justify-between text-[12px]">
-        <span className="text-accent-text">Needs approval</span>
+        <span className="text-accent-text">{a.saved ? (a.saved.pickedUp ? "Picked up" : "Saved") : "Needs approval"}</span>
         <span className="text-ink-3">{formatAgo(Date.now() - new Date(a.created).getTime())}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-end justify-between gap-3">

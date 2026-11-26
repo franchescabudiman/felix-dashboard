@@ -73,6 +73,10 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
+const noop = () => () => {};
+/** False during the server render and hydration, when settings are still the defaults; true once the saved ones apply. */
+export const useHydrated = () => useSyncExternalStore(noop, () => true, () => false);
+
 export function useSettings(): Settings {
   return useSyncExternalStore(subscribe, getSettings, () => DEFAULTS);
 }
