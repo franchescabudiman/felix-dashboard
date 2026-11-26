@@ -31,7 +31,7 @@ export const InputBar = forwardRef<HTMLInputElement, Props>(function InputBar({ 
   return (
     <form
       onSubmit={submit}
-      className="flex h-[52px] items-center gap-1 rounded-xl border border-line-strong bg-input pl-[19px] pr-2 transition-colors duration-200 focus-within:border-accent-line/70"
+      className="flex h-[50px] md:h-[52px] items-center gap-1 rounded-xl border border-line-strong bg-input pl-[19px] pr-2 transition-colors duration-200 focus-within:border-accent-line/70"
     >
       <input
         ref={ref}

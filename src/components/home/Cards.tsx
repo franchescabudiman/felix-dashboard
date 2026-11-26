@@ -7,7 +7,7 @@ import { formatClock, formatElapsed } from "@/lib/time";
 
 function Card({ title, corner, children, className = "" }: { title: string; corner?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`anim-rise flex min-h-[180px] flex-col rounded-xl border border-line bg-card p-[18px] ${className}`}>
+    <section className={`anim-rise flex flex-col md:min-h-[180px] rounded-xl border border-line bg-card p-[18px] ${className}`}>
       <header className="mb-3.5 flex items-baseline justify-between text-[12.5px] text-ink-3 md:text-[12px]">
         <h2 className="font-normal">{title}</h2>
         <span>{corner}</span>
@@ -79,7 +79,7 @@ export function ApprovalCard() {
           <>
             <h3 className="-mt-1 text-[13.5px] font-normal leading-snug">{top.title}</h3>
             <p className="mt-1 text-[12.5px] text-ink-3">{top.summary}</p>
-            <div className="mt-3.5 flex gap-2">
+            <div className="mt-3 flex gap-2">
               <button type="button" onClick={() => setConfirming(true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white">
                 Approve
               </button>
@@ -114,7 +114,7 @@ export function SubagentsCard() {
       {data?.length ? (
         <ul className="flex flex-col gap-[9px]">
           {data.map((s) => (
-            <li key={s.id} className="grid grid-cols-[8px_88px_1fr_auto] items-center gap-x-3 text-[13px] md:grid-cols-[8px_88px_1fr_auto]">
+            <li key={s.id} className="grid grid-cols-[8px_88px_1fr_auto] items-center gap-x-2.5 text-[12.5px] md:gap-x-3 md:text-[13px]">
               <span role="img" aria-label={STATUS_LABEL[s.status]} className={`h-2 w-2 rounded-full ${DOT[s.status]}`} />
               <span className="truncate font-mono text-[11.5px]">{s.name}</span>
               <span className="truncate text-ink-2">{s.task}</span>

@@ -9,8 +9,8 @@ const base = process.argv[3] || "http://localhost:3000";
 fs.mkdirSync(out, { recursive: true });
 
 const sizes = [
-  { tag: "1440x900", width: 1440, height: 900, dpr: 1 },
-  { tag: "390x844", width: 390, height: 844, dpr: 2, mobile: true },
+  { tag: "1440x900", width: 1440, height: 900, dpr: 1, particles: 60000 },
+  { tag: "390x844", width: 390, height: 844, dpr: 2, mobile: true, particles: 20000 },
 ];
 
 (async () => {
@@ -23,7 +23,7 @@ const sizes = [
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
 
-    await page.goto(base + "/?adaptive=0", { waitUntil: "networkidle" });
+    await page.goto(base + "/?adaptive=0&particles=" + s.particles, { waitUntil: "networkidle" });
     await page.waitForFunction(() => window.__orbStats && window.__orbStats().frames > 30, null, { timeout: 90000 });
     await page.waitForTimeout(2500);
     await page.mouse.move(s.width / 2, s.height / 2);

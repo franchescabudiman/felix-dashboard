@@ -59,7 +59,7 @@ export function Sidebar() {
       </nav>
 
       <div className="mt-auto px-3 pb-7">
-        <div className="flex items-center gap-2.5 border-t border-line px-2 pt-4">
+        <div className="flex items-center gap-2.5 border-t border-line px-2 pt-[13px]">
           <span className="grid h-7 w-7 place-items-center rounded-full bg-[#33224c] text-[10.5px] font-medium text-accent-text">FB</span>
           <span className="leading-tight">
             <span className="block text-[13px] text-ink">Franchesca</span>

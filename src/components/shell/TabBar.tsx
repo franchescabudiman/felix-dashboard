@@ -19,7 +19,7 @@ export function TabBar() {
               <Link
                 href={href}
                 aria-current={active ? "page" : undefined}
-                className={`flex h-[62px] flex-col items-center justify-center gap-1 text-[11px] transition-colors ${
+                className={`flex h-[62px] flex-col items-center justify-center gap-1 text-[10.5px] transition-colors ${
                   active ? "text-ink" : "text-ink-3"
                 }`}
               >

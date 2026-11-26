@@ -22,7 +22,7 @@ interface LayerStyle {
 
 const STYLE: Record<LayerId, LayerStyle> = {
   outer: { colA: [0.5, 0.18, 0.95], colB: [0.7, 0.4, 1], size: 2.1, bright: 1.0, shear: 0, drift: 0, driver: "shell" },
-  inner: { colA: [0.4, 0.14, 0.82], colB: [0.62, 0.32, 0.98], size: 1.8, bright: 0.45, shear: 0, drift: 0, driver: "shell" },
+  inner: { colA: [0.4, 0.14, 0.82], colB: [0.62, 0.32, 0.98], size: 1.8, bright: 0.34, shear: 0, drift: 0, driver: "shell" },
   ringTight: { colA: [0.58, 0.26, 1], colB: [0.78, 0.5, 1], size: 2.1, bright: 1.05, shear: 0, drift: 0, driver: "ring" },
   ringWide: { colA: [0.44, 0.17, 0.9], colB: [0.66, 0.38, 1], size: 1.8, bright: 0.8, shear: 0.5, drift: 0, driver: "ring" },
   core: { colA: [0.78, 0.55, 1], colB: [1, 0.94, 1], size: 1.7, bright: 1.0, shear: 0.9, drift: 0, driver: "core" },
@@ -196,7 +196,7 @@ function Scene({
   useEffect(() => {
     const cam = camera as THREE.PerspectiveCamera;
     cam.fov = 30;
-    const ppu = Math.min(size.height / 3.1, size.width / 4.0);
+    const ppu = Math.min(size.height / (size.width < 600 ? 2.6 : 3.0), size.width / 4.0);
     const visibleHeight = size.height / ppu;
     cam.position.set(0, 0, visibleHeight / (2 * Math.tan((15 * Math.PI) / 180)));
     cam.updateProjectionMatrix();
@@ -330,10 +330,10 @@ function Scene({
           {layer("inner")}
           {layer("outer")}
         </group>
-        <group rotation={[0.5, 0, -0.2]}>
+        <group rotation={[0.62, 0, -0.26]}>
           <group ref={ringTight}>{layer("ringTight")}</group>
         </group>
-        <group rotation={[0.52, 0, -0.22]}>
+        <group rotation={[0.64, 0, -0.28]}>
           <group ref={ringWide}>{layer("ringWide")}</group>
         </group>
         {layer("core")}

@@ -40,7 +40,7 @@ export const vertexShader = /* glsl */ `
 
     float twinkle = 0.75 + 0.25 * sin(uTime * (0.6 + aSeed.w * 1.8) + aSeed.z * 31.0);
     float ripple = 1.0 + uRipple * 0.9 * (0.5 + 0.5 * wave);
-    vAlpha = uBright * ripple * twinkle * (1.0 - 0.3 * depth) * (0.55 + 0.6 * aSeed.y);
+    vAlpha = uBright * ripple * twinkle * (1.0 - 0.55 * depth) * (0.55 + 0.6 * aSeed.y);
     vColor = mix(uColA, uColB, aSeed.y);
   }
 `;

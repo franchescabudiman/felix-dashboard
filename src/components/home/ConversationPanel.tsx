@@ -35,7 +35,7 @@ export function ConversationPanel({ open, view, messages, streaming, onView, onC
       aria-label="Conversation"
       aria-hidden={!open}
       inert={!open}
-      className="absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-[min(270px,100%)] w-full max-w-[640px] flex-col rounded-xl border border-line-strong bg-pop/95 shadow-[0_24px_48px_-16px_rgba(0,0,0,0.8)]"
+      className="absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-[min(200px,100%)] md:max-h-[min(270px,100%)] w-full max-w-[640px] flex-col rounded-xl border border-line-strong bg-pop/95 shadow-[0_24px_48px_-16px_rgba(0,0,0,0.8)]"
       style={{
         opacity: open ? 1 : 0,
         transform: open ? "translateY(0)" : "translateY(28px)",

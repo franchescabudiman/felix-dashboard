@@ -29,15 +29,15 @@ function Ring({ percent }: { percent: number }) {
 function Row({ limit, color, estimated }: { limit: UsageLimit; color: string; estimated: boolean }) {
   return (
     <div>
-      <div className="flex items-baseline justify-between text-[13.5px]">
+      <div className="flex items-baseline justify-between text-[13px] leading-[18px]">
         <span>{limit.label}</span>
         <span className="tabular">
           {estimated && <span className="mr-1 text-[11px] text-ink-3">est.</span>}
           {Math.round(limit.percent)}%
         </span>
       </div>
-      <div className="mt-0.5 text-[12px] text-ink-3">Resets {formatReset(new Date(limit.resetsAt))}</div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-track" role="progressbar" aria-label={limit.label} aria-valuenow={Math.round(limit.percent)} aria-valuemin={0} aria-valuemax={100}>
+      <div className="mt-px text-[12px] leading-4 text-ink-3">Resets {formatReset(new Date(limit.resetsAt))}</div>
+      <div className="mt-[7px] h-1.5 overflow-hidden rounded-full bg-track" role="progressbar" aria-label={limit.label} aria-valuenow={Math.round(limit.percent)} aria-valuemin={0} aria-valuemax={100}>
         <div className="h-full rounded-full" style={{ width: `${limit.percent}%`, background: color, transition: "width 700ms var(--ease-out-expo)" }} />
       </div>
     </div>
@@ -82,9 +82,9 @@ export function UsageRing() {
         <div
           role="dialog"
           aria-label="Plan usage limits"
-          className="anim-pop absolute right-0 top-[calc(100%+11px)] z-40 w-[min(398px,calc(100vw-24px))] rounded-xl border border-line-strong bg-pop p-5 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.7)]"
+          className="anim-pop absolute right-0 top-[calc(100%+11px)] z-40 w-[min(398px,calc(100vw-24px))] rounded-xl border border-line-strong bg-pop px-5 pb-5 pt-[18px] shadow-[0_18px_40px_-12px_rgba(0,0,0,0.7)]"
         >
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-center justify-between leading-[18px]">
             <h2 className="text-[14px] font-semibold">
               Plan usage limits{data && <span className="font-normal text-ink-2"> · {data.plan}</span>}
             </h2>
@@ -93,7 +93,7 @@ export function UsageRing() {
             </Link>
           </div>
           {data ? (
-            <div className="mt-4 flex flex-col gap-5">
+            <div className="mt-4 flex flex-col gap-[15px]">
               <Row limit={data.fiveHour} color="var(--color-blue-bar)" estimated={data.estimated} />
               <Row limit={data.weekly} color="var(--color-plum-bar)" estimated={data.estimated} />
             </div>

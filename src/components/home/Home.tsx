@@ -150,11 +150,11 @@ export function Home() {
     <div className="mx-auto flex w-full flex-1 flex-col px-[18px] pb-8 md:h-[calc(100dvh-56px)] md:flex-none md:px-8 md:pb-[59px]">
       <Hero />
 
-      <div className="relative -mx-[18px] mt-2 h-[262px] shrink-0 md:mx-auto md:h-auto md:min-h-[260px] md:w-full md:max-w-[1000px] md:flex-1">
+      <div className="relative -mx-[18px] mt-1 h-[250px] shrink-0 md:mx-auto md:h-auto md:min-h-[260px] md:w-full md:max-w-[1000px] md:flex-1">
         <div
           className="absolute inset-0 origin-[50%_30%]"
           style={{
-            transform: open ? "translateY(-10%) scale(0.72)" : "none",
+            transform: open ? "translateY(-12%) scale(0.64)" : "none",
             opacity: open ? 0.85 : 1,
             transition: "transform 650ms var(--ease-out-expo), opacity 500ms var(--ease-out-expo)",
           }}
@@ -181,10 +181,12 @@ export function Home() {
           />
         </div>
         <p className="mt-[9px] text-center text-[12px] text-ink-3">
-          Say “Hey Felix” or press <kbd className="ml-0.5 rounded border border-line-strong px-1.5 py-px font-mono text-[10px] text-ink-2">⌘K</kbd>
+          <span className="hidden md:inline">
+            Say “Hey Felix” or press <kbd className="ml-0.5 rounded border border-line-strong px-1.5 py-px font-mono text-[10px] text-ink-2">⌘K</kbd>
+          </span>
           {hasConvo && !open && (
             <>
-              <span aria-hidden> · </span>
+              <span aria-hidden className="hidden md:inline"> · </span>
               <button type="button" onClick={() => setOpen(true)} className="text-ink-2 underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink">
                 Show conversation
               </button>
@@ -193,7 +195,7 @@ export function Home() {
         </p>
       </div>
 
-      <div className="mx-auto mt-[28px] grid w-full max-w-[1060px] shrink-0 grid-cols-1 gap-3.5 md:grid-cols-[1fr_1fr_1.25fr]">
+      <div className="mx-auto mt-2 grid w-full max-w-[1060px] shrink-0 grid-cols-1 gap-[13px] md:mt-[28px] md:gap-3.5 md:grid-cols-[1fr_1fr_1.25fr]">
         <UpNextCard />
         <ApprovalCard />
         <SubagentsCard />

@@ -16,12 +16,12 @@ export interface LayerData {
 
 /** Share of the total particle budget per layer. Sums to 1. */
 export const LAYER_SHARE: Record<LayerId, number> = {
-  outer: 0.34,
-  inner: 0.15,
+  outer: 0.35,
+  inner: 0.16,
   ringTight: 0.13,
-  ringWide: 0.14,
+  ringWide: 0.15,
   core: 0.15,
-  embers: 0.05,
+  embers: 0.06,
 };
 
 function mulberry32(a: number) {
@@ -147,7 +147,7 @@ export function buildLayers(total: number, seed = 1337): LayerData[] {
   return [
     make("outer", (c) => shell(c, 1.0, 0.014, 2.3, 0.2, 11, rand)),
     make("inner", (c) => shell(c, 0.68, 0.1, 1.6, 0.5, 29, rand)),
-    make("ringTight", (c) => ring(c, 1.2, 1.34, 1, 0.014, rand)),
+    make("ringTight", (c) => ring(c, 1.2, 1.3, 1, 0.012, rand)),
     make("ringWide", (c) => ring(c, 1.4, 1.82, 1.35, 0.035, rand)),
     make("core", (c) => core(c, rand)),
     make("embers", (c) => embers(c, rand)),

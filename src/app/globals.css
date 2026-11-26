@@ -68,10 +68,11 @@ input,
 textarea {
   caret-color: var(--color-accent-text);
 }
-:focus-visible {
-  outline: 1.5px solid var(--color-accent-line);
-  outline-offset: 2px;
-  border-radius: 8px;
+@layer base {
+  :focus-visible {
+    outline: 1.5px solid var(--color-accent-line);
+    outline-offset: 2px;
+  }
 }
 * {
   scrollbar-width: thin;

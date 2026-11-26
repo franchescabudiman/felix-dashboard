@@ -17,7 +17,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <TabBar />
       <div className="flex min-h-dvh flex-col md:pl-[215px]">
         <header className="relative z-20 flex h-14 shrink-0 items-center justify-between px-[18px] md:px-7">
-          <span className="text-[17px] font-medium md:text-[13px]">{title}</span>
+          <span className="text-[13px] font-medium">{title}</span>
           <div className="flex items-center gap-1.5">
             <NotificationsBell />
             <UsageRing />
