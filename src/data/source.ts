@@ -2,13 +2,14 @@ import { getDataMode, getSettings, type Panel } from "@/lib/settings";
 import { emit, type Topic } from "./bus";
 
 /**
- * Picks `mock` or `real` per call, from the Demo data setting. Panels import the
- * returned object and never know which source answered.
+ * Picks `mock`, `real` (Felix on this Mac, the local server) or `cloud` (Felix's GitHub repo through /api/cloud) per
+ * call, from the Demo data and "Where Felix runs" settings. Panels import the returned object and never know which answered.
  */
-export function makeSource<T extends object>(panel: Panel, impl: { mock: T; real: T }): T {
+export function makeSource<T extends object>(panel: Panel, impl: { mock: T; real: T; cloud: T }): T {
   return new Proxy(impl.mock, {
     get(_target, prop) {
-      const src = getDataMode(panel) === "mock" ? impl.mock : impl.real;
+      const mode = getDataMode(panel);
+      const src = mode === "mock" ? impl.mock : mode === "mac" ? impl.real : impl.cloud;
       return (src as Record<string | symbol, unknown>)[prop];
     },
   });

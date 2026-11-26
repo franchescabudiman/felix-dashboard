@@ -1,8 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
 import { toHtml } from "@/components/knowledge/note-html";
+import { SavedText } from "@/components/home/Cards";
 import { activity, approvals, schedules, stats, tasks, useSource } from "@/data";
-import type { Approval, Task } from "@/data";
+import type { Approval, ManualWork, Task } from "@/data";
+import { modeOf, useSettings } from "@/lib/settings";
 import { formatAgo, formatClock, formatElapsed } from "@/lib/time";
 
 const DOT: Record<Task["status"], string> = {
@@ -65,7 +67,7 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
     setBusy(true);
     setErr("");
     try {
-      onSent({ id: a.id, text: `Sent Felix “${await approvals.decide(a.id, d, resend)}”. The reply goes to History.` });
+      onSent({ id: a.id, text: await approvals.decide(a.id, d, resend) });
     } catch (e) {
       setErr((e as Error).message); // a failed send also comes back on the refreshed item as unsent
     } finally {
@@ -85,10 +87,11 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
           <h3 className="text-[15px] font-medium">{a.title}</h3>
           <p className="mt-0.5 text-[13px] text-ink-3">{step === "confirm" ? `Will do: ${a.action}` : a.details}</p>
           {a.sending && <p role="status" className="mt-1 text-[12.5px] text-accent-text">Sending to Felix. The reply goes to History.</p>}
+          {a.saved && <p role="status" className="mt-1 text-[12.5px] text-accent-text"><SavedText a={a} /></p>}
           {problem && <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{problem}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {a.sending || a.unsent ? (
+          {a.sending || a.unsent || a.saved ? (
             <>
               <button type="button" aria-expanded={step === "review"} onClick={() => setStep(step === "review" ? "idle" : "review")} className="h-[30px] px-2 text-[13px] text-ink-2 transition-colors hover:text-ink">Review</button>
               {a.unsent && <button type="button" disabled={busy} onClick={() => decide(a.unsent!.decision, true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] hover:bg-white disabled:opacity-60">Tell Felix again</button>}
@@ -108,6 +111,73 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
         </div>
       </div>
       {step === "review" && <Review a={a} />}
+    </section>
+  );
+}
+
+/** The dashboard on the Mac, where "Run on this Mac" works. */
+const MAC_DASHBOARD = "http://localhost:3000/agent";
+
+/** Work only the Mac can do. On the Mac it can be handed to Felix there; in the cloud it waits for the Mac. */
+function ManualBanner({ m, onMac, onSent }: { m: ManualWork; onMac: boolean; onSent: (n: Notice) => void }) {
+  const [step, setStep] = useState<"idle" | "review" | "confirm">("idle");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [md, setMd] = useState("");
+  const run = async (resend = false) => {
+    setBusy(true);
+    setErr("");
+    try {
+      onSent({ id: m.id, text: await approvals.runManual(m.id, resend) });
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+      setStep("idle");
+    }
+  };
+  const review = () => {
+    setStep(step === "review" ? "idle" : "review");
+    if (!md) approvals.handoff(m).then(setMd, (e: Error) => setMd(e.message));
+  };
+  const state =
+    m.status === "picked-up" ? "Your Mac is on it."
+    : m.status === "blocked" ? "Blocked on your Mac. The reason is in Felix's log."
+    : m.sending ? "Sending to Felix on this Mac."
+    : m.sent ? "Sent to Felix on this Mac. It marks the item picked up when it starts."
+    : "Waiting for your Mac.";
+  const canRun = onMac && m.status === "waiting" && !m.sending && !m.sent;
+  const btn = "h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] hover:bg-white disabled:opacity-60";
+  return (
+    <section className="rounded-xl border border-line-strong bg-card p-[18px]">
+      <div className="flex items-baseline justify-between text-[12px]">
+        <span className="text-ink-2">Manual work · needs your Mac</span>
+        {m.created && <span className="text-ink-3">{formatAgo(Date.now() - new Date(m.created).getTime())}</span>}
+      </div>
+      <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-[15px] font-medium">{m.title}</h3>
+          <p className="mt-0.5 text-[13px] text-ink-3">{step === "confirm" ? `Will tell Felix on this Mac: follow ${m.handoff}.` : m.summary}</p>
+          {m.unsent ? <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{m.unsent}</p> : <p role="status" className="mt-1 text-[12.5px] text-accent-text">{state}</p>}
+          {err && !m.unsent && <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{err}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button type="button" aria-expanded={step === "review"} onClick={review} className="h-[30px] px-2 text-[13px] text-ink-2 transition-colors hover:text-ink">Review</button>
+          {m.unsent && onMac ? (
+            <button type="button" disabled={busy} onClick={() => run(true)} className={btn}>Tell Felix again</button>
+          ) : step === "confirm" ? (
+            <>
+              <button type="button" onClick={() => setStep("idle")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Cancel</button>
+              <button type="button" disabled={busy} onClick={() => run()} className={btn}>Confirm</button>
+            </>
+          ) : canRun ? (
+            <button type="button" onClick={() => setStep("confirm")} className={btn}>Run on this Mac</button>
+          ) : !onMac && m.status === "waiting" ? (
+            <a href={MAC_DASHBOARD} className="grid h-[30px] place-items-center rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Open on my Mac</a>
+          ) : null}
+        </div>
+      </div>
+      {step === "review" && <div className="anim-pop mt-4 max-h-[320px] overflow-y-auto border-t border-line pt-4 pr-1 text-[13px] leading-relaxed text-ink-2" dangerouslySetInnerHTML={{ __html: md ? toHtml(md) : "Loading…" }} />}
     </section>
   );
 }
@@ -142,6 +212,7 @@ function TaskRow({ t, active, onPick, onSent }: { t: Task; active: boolean; onPi
 
 function Scheduled() {
   const { data, error } = useSource(() => schedules.list(), "schedules");
+  const cloud = modeOf(useSettings(), "schedules") === "cloud";
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState("");
   const [what, setWhat] = useState("");
@@ -176,6 +247,7 @@ function Scheduled() {
       )}
       {error && <p className="text-[13px] text-ink-3">{error.message}</p>}
       {data?.length === 0 && !open && <p className="text-[13px] text-ink-3">No scheduled jobs yet.</p>}
+      {cloud && (open || !!data?.length) && <p className="mb-2 text-[12px] text-ink-3">Saved to schedules.json. Felix creates the cloud task at its next turn.</p>}
       <ul>
         {data?.map((s) => (
           <li key={s.id} className="flex items-baseline justify-between gap-3 border-t border-line py-[9px] text-[13.5px] first:border-t-0">
@@ -190,6 +262,8 @@ function Scheduled() {
 
 export default function AgentPage() {
   const { data: pending } = useSource(() => approvals.pending(), "approvals");
+  const { data: manual } = useSource(() => approvals.manual(), "approvals");
+  const onMac = modeOf(useSettings(), "approvals") !== "cloud";
   const { data: all, error } = useSource(() => tasks.list(), "tasks");
   const { data: st } = useSource(() => stats.today(), "stats");
   const [tab, setTab] = useState<"Running" | "Queued" | "History">("Running");
@@ -197,7 +271,7 @@ export default function AgentPage() {
   const [notice, setNotice] = useState<Notice | null>(null);
   // A sent note waits while its item still shows as sending, and gives way if it comes back unsent.
   const own = notice && pending?.find((a) => a.id === notice.id);
-  const noticeText = own?.sending || own?.unsent ? "" : notice?.text;
+  const noticeText = own?.sending || own?.unsent || own?.saved ? "" : notice?.text;
 
   const list = all ?? [];
   const shown = list.filter((t) =>
@@ -219,6 +293,7 @@ export default function AgentPage() {
       <div className="mt-5 grid gap-[17px] md:grid-cols-[minmax(0,1fr)_450px]">
         <div className="flex min-w-0 flex-col gap-[17px]">
           {pending?.map((a) => <ApprovalBanner key={a.id} a={a} onSent={setNotice} />)}
+          {manual?.map((m) => <ManualBanner key={m.id} m={m} onMac={onMac} onSent={setNotice} />)}
           <section className="rounded-xl border border-line bg-card p-[18px]">
             <div role="tablist" className="mb-2 flex gap-1 text-[13px]">
               {(["Running", "Queued", "History"] as const).map((t) => (

@@ -1,0 +1,265 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { verifyAccess } from "../src/cloud/access.ts";
+import { clearCache } from "../src/cloud/github.ts";
+import { handleApi, parseTurns } from "../src/cloud/worker.ts";
+import { setStatus } from "../src/server/parse.ts";
+// @ts-expect-error plain JS test stub
+import { AUD, EMAIL, ROUTINE_TOKEN, TOKEN, startFakeCloud } from "./fixtures/fake-cloud.mjs";
+import { FIXTURES } from "./helpers.ts";
+
+// Every call goes to a local fake of GitHub, the routine endpoint and Cloudflare Access. Nothing real is touched.
+const SITE = "https://felix-dashboard.pages.dev";
+const ID = "B-20261126-dec-invoices";
+const S = "S-20261125-fixture-accounts";
+const BLOCKERS = "memory/blockers.md";
+const INBOX = "memory/inbox/chat.md";
+
+let root = "";
+let fake: any;
+const bodies: string[] = [];
+
+before(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "felix-cloud-"));
+  fs.cpSync(path.join(FIXTURES, "felix"), root, { recursive: true });
+  fs.mkdirSync(path.join(root, "outputs/dashboard"), { recursive: true });
+  fs.copyFileSync(path.join(root, ".dashboard/events.jsonl"), path.join(root, "outputs/dashboard/events.jsonl"));
+  fs.copyFileSync(path.join(root, ".dashboard/usage.json"), path.join(root, "outputs/dashboard/usage.json"));
+  fs.mkdirSync(path.join(root, "memory/people"), { recursive: true });
+  fs.writeFileSync(path.join(root, "memory/people/me.md"), "# Franchesca\n");
+  fs.writeFileSync(path.join(root, "memory/.env"), "SECRET=1\n");
+  fs.mkdirSync(path.join(root, "swify/.secrets"), { recursive: true });
+  fs.writeFileSync(path.join(root, "swify/.secrets/key.md"), "secret\n");
+  fs.mkdirSync(path.join(root, "outputs/knowledge-graph"), { recursive: true });
+  fs.writeFileSync(path.join(root, "outputs/knowledge-graph/graph.json"), JSON.stringify({
+    nodes: [{ id: "me", title: "Franchesca", kind: "person", snippet: "Franchesca Lives in Santa Clara", path: "people/me.md", updated: "2026-11-26", dupOf: -1 }],
+    edges: [], groups: [],
+  }));
+  fake = await startFakeCloud({ root });
+});
+after(() => fake.close());
+beforeEach(() => {
+  fake.reset();
+  fake.opts.fireStatus = 200;
+  fake.opts.replyAfterMs = -1;
+  clearCache();
+});
+
+async function call(route: string, o: { body?: unknown; env?: object; headers?: Record<string, string>; method?: string; raw?: string } = {}) {
+  const post = o.body !== undefined || o.raw !== undefined;
+  const req = new Request(`${SITE}/api/cloud${route}`, {
+    method: o.method ?? (post ? "POST" : "GET"),
+    headers: post ? { origin: SITE, "content-type": "application/json", "sec-fetch-site": "same-origin", ...o.headers } : o.headers,
+    body: post ? (o.raw ?? JSON.stringify(o.body)) : undefined,
+  });
+  const res = await handleApi(req, fake.env(o.env));
+  const text = await res.text();
+  bodies.push(text);
+  clearCache(); // each call sees the repo as it is now, like a fresh request after the cache expires
+  return { status: res.status, json: JSON.parse(text) };
+}
+
+test("approvals: pending items from Felix's and Swify's files", async () => {
+  const r = await call("/approvals");
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.map((a: any) => a.id).sort(), [ID, "B-20261125-notes-app", S].sort());
+  assert.ok(r.json.every((a: any) => !a.saved));
+});
+
+test("approve a Felix item: one commit that changes only its status line, then saved, then picked up", async () => {
+  const before = fake.file(BLOCKERS);
+  const r = await call("/approvals/decide", { body: { id: ID, decision: "approved" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.sent, `Approved ${ID}`);
+  assert.equal(fake.file(BLOCKERS), setStatus(before, ID, "approved"));
+  const last = fake.commits().at(-1);
+  assert.match(last.message, new RegExp(`^dashboard: Approved ${ID}\\n\\ncreated: 2026-11-26$`));
+  let item = (await call("/approvals")).json.find((a: any) => a.id === ID);
+  assert.deepEqual([item.saved.decision, item.saved.pickedUp], ["approved", false]);
+  // Felix's own commit that names the id (e.g. its daily log) marks it picked up.
+  fake.felixCommit("memory/log/2026-11-26.md", `- Approved ${ID}: sending the invoices now.\n`);
+  item = (await call("/approvals")).json.find((a: any) => a.id === ID);
+  assert.equal(item.saved.pickedUp, true);
+  // A second decision is refused and writes nothing.
+  const n = fake.commits().length;
+  assert.equal((await call("/approvals/decide", { body: { id: ID, decision: "rejected" } })).status, 409);
+  assert.equal(fake.commits().length, n);
+});
+
+test("a clash with a Felix commit saves nothing", async () => {
+  const before = fake.file(BLOCKERS);
+  const n = fake.commits().length;
+  fake.conflictNext();
+  const r = await call("/approvals/decide", { body: { id: ID, decision: "approved" } });
+  assert.equal(r.status, 409);
+  assert.match(r.json.error, /nothing was saved/);
+  assert.equal(fake.file(BLOCKERS), before);
+  assert.equal(fake.commits().length, n);
+  assert.ok(!(await call("/approvals")).json.find((a: any) => a.id === ID).saved, "still pending, not claimed as saved");
+});
+
+test("a Swify item: Swify's file is never written; the decision goes to the inbox for Felix to relay", async () => {
+  const swify = fake.file("swify/memory/blockers.md");
+  const r = await call("/approvals/decide", { body: { id: S, decision: "rejected" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.sent, `Rejected ${S} (Swify)`);
+  assert.equal(fake.file("swify/memory/blockers.md"), swify);
+  const turns = parseTurns(fake.file(INBOX));
+  assert.deepEqual([turns[0].conversation, turns[0].text, turns[0].status], ["dashboard-actions", `Rejected ${S} (Swify)`, "noted"]);
+  assert.ok(fake.file(INBOX).startsWith("---\ntype: inbox\n"), "inbox note has frontmatter");
+  let item = (await call("/approvals")).json.find((a: any) => a.id === S);
+  assert.equal(item.saved.pickedUp, false);
+  fake.felixCommit("swify/memory/blockers.md", swify.replace("status: pending", "status: rejected"));
+  item = (await call("/approvals")).json.find((a: any) => a.id === S);
+  assert.equal(item.saved.pickedUp, true);
+});
+
+test("refuses unknown, not-pending, duplicated and malformed ids", async () => {
+  assert.equal((await call("/approvals/decide", { body: { id: "B-unknown", decision: "approved" } })).status, 404);
+  assert.equal((await call("/approvals/decide", { body: { id: "B-20261120-old", decision: "approved" } })).status, 409);
+  assert.equal((await call("/approvals/decide", { body: { id: "../x", decision: "approved" } })).status, 400);
+  assert.equal((await call("/approvals/decide", { body: { id: ID, decision: "maybe" } })).status, 400);
+  fake.felixCommit(BLOCKERS, fake.file(BLOCKERS) + `\n\`\`\`approval\nid: ${ID}\nstatus: pending\n\`\`\`\n`);
+  const n = fake.commits().length;
+  assert.equal((await call("/approvals/decide", { body: { id: ID, decision: "approved" } })).status, 409);
+  assert.equal(fake.commits().length, n);
+});
+
+test("writes need POST, JSON, the site's own origin and a small body", async () => {
+  const d = { id: ID, decision: "approved" };
+  assert.equal((await call("/approvals/decide", { body: d, headers: { origin: "https://evil.example" } })).status, 403);
+  assert.equal((await call("/approvals/decide", { body: d, headers: { origin: "" } })).status, 403);
+  assert.equal((await call("/approvals/decide", { body: d, headers: { "sec-fetch-site": "cross-site" } })).status, 403);
+  assert.equal((await call("/approvals/decide", { body: d, headers: { "content-type": "text/plain" } })).status, 403);
+  assert.equal((await call("/approvals/decide", { raw: JSON.stringify({ ...d, pad: "x".repeat(20_000) }) })).status, 413);
+  assert.equal((await call("/approvals/decide", { raw: "{not json" })).status, 400);
+  assert.equal(fake.commits().length, 1, "nothing written");
+});
+
+test("chat without a routine: a note in the inbox, then Felix's reply file is shown", async () => {
+  const r = await call("/chat/send", { body: { message: "What is on today?", conversationId: "c1" } });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.json.state, r.json.turn.n, r.json.turn.reply], ["noted", 1, "memory/inbox/replies/c1-1.md"]);
+  assert.equal(fake.fires.length, 0);
+  assert.equal((await call("/chat/reply?conversation=c1&n=1")).json.reply, null);
+  fake.felixCommit("memory/inbox/replies/c1-1.md", "---\ntype: inbox-reply\n---\nPilates at 6.\n");
+  assert.equal((await call("/chat/reply?conversation=c1&n=1")).json.reply, "Pilates at 6.");
+  const h = (await call("/chat/history")).json;
+  assert.deepEqual(h[0].messages, [{ role: "user", text: "What is on today?" }, { role: "felix", text: "Pilates at 6." }]);
+  assert.equal((await call("/chat/send", { body: { message: "", conversationId: "c1" } })).status, 400);
+  assert.equal((await call("/chat/send", { body: { message: "x".repeat(4001), conversationId: "c1" } })).status, 413);
+  assert.equal((await call("/chat/send", { body: { message: "hi", conversationId: "dashboard-actions" } })).status, 400);
+  assert.equal((await call("/chat/reply?conversation=../x&n=1")).status, 400);
+});
+
+const ROUTINE = { ROUTINE_ID: "trig_fake", ROUTINE_FIRE_TOKEN: ROUTINE_TOKEN };
+
+test("chat with a routine: saved as queued, fired once with the reply path and earlier turns, then marked fired", async () => {
+  const r = await call("/chat/send", { body: { message: "Book dinner Saturday", conversationId: "c2" }, env: ROUTINE });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.state, "working");
+  assert.equal(r.json.turn.sessionUrl, "https://claude.ai/code/session_fake1");
+  assert.equal(fake.fires.length, 1);
+  assert.match(fake.fires[0].text, /Franchesca says:\nBook dinner Saturday/);
+  assert.match(fake.fires[0].text, /to memory\/inbox\/replies\/c2-1\.md, then run bash scripts\/backup\.sh/);
+  const t = parseTurns(fake.file(INBOX))[0];
+  assert.deepEqual([t.status, t.session_url, t.via], ["fired", "https://claude.ai/code/session_fake1", "routine"]);
+  fake.felixCommit("memory/inbox/replies/c2-1.md", "Booked 7:30 PM.\n");
+  await call("/chat/send", { body: { message: "Make it 8", conversationId: "c2" }, env: ROUTINE });
+  assert.match(fake.fires[1].text, /Earlier in this conversation:\nFranchesca: Book dinner Saturday\nFelix: Booked 7:30 PM\./);
+  const h = (await call("/chat/history", { env: ROUTINE })).json.find((c: any) => c.id === "c2");
+  assert.deepEqual(h.messages.at(-1), { role: "felix", text: "No reply yet.", href: "https://claude.ai/code/session_fake2" });
+});
+
+test("chat with a routine: a failed fire is recorded as failed and never retried by itself", async () => {
+  fake.opts.fireStatus = 500;
+  const r = await call("/chat/send", { body: { message: "hello", conversationId: "c3" }, env: ROUTINE });
+  assert.equal(r.status, 502);
+  assert.equal(fake.fires.length, 1);
+  assert.equal(parseTurns(fake.file(INBOX))[0].status, "failed");
+  fake.opts.fireStatus = 429;
+  const r2 = await call("/chat/send", { body: { message: "hello", conversationId: "c3" }, env: ROUTINE });
+  assert.equal(r2.status, 429);
+  assert.equal(fake.fires.length, 2);
+});
+
+test("chat with a routine: the 30-an-hour limit refuses before anything starts", async () => {
+  const now = Date.now();
+  const turns = Array.from({ length: 30 }, (_, i) => ["```turn", `id: c9-${i + 1}`, "conversation: c9", `n: ${i + 1}`, `at: ${new Date(now - i * 60_000).toISOString()}`, "via: routine", "status: fired", `reply: memory/inbox/replies/c9-${i + 1}.md`, 'text: "x"', "```"].join("\n"));
+  fake.felixCommit(INBOX, "# Dashboard inbox\n\n" + turns.join("\n\n") + "\n");
+  const r = await call("/chat/send", { body: { message: "one more", conversationId: "c4" }, env: ROUTINE });
+  assert.equal(r.status, 429);
+  assert.match(r.json.error, /30 messages an hour/);
+  assert.equal(fake.fires.length, 0);
+  assert.equal(parseTurns(fake.file(INBOX)).length, 30, "nothing added");
+});
+
+test("notes: memory/ and swify/memory/ .md only; secrets and escapes refused", async () => {
+  assert.equal((await call("/knowledge/note?path=people/me.md")).json.markdown, "# Franchesca\n");
+  for (const p of ["../CLAUDE.md", ".env", "people/../../CLAUDE.md", "swify/.secrets/key.md", "/etc/passwd", "people\\me.md"]) {
+    assert.equal((await call(`/knowledge/note?path=${encodeURIComponent(p)}`)).status, 404, p);
+  }
+  const g = (await call("/knowledge/graph")).json;
+  assert.deepEqual([g.noteCount, g.nodes[0].summary], [1, "Lives in Santa Clara"]);
+});
+
+test("schedules: add one with a sha-checked commit; bad input refused", async () => {
+  const r = await call("/schedules", { body: { name: "Morning brief", prompt: "Brief me on today", schedule: "daily 07:00" } });
+  assert.equal(r.status, 200);
+  assert.match(r.json.schedule.id, /^morning-brief-[0-9a-f]{4}$/);
+  assert.equal(JSON.parse(fake.file("schedules.json"))[0].prompt, "Brief me on today");
+  assert.equal((await call("/schedules")).json[0].when, "Daily · 7:00 AM");
+  assert.equal((await call("/schedules", { body: { name: "x", prompt: "y", schedule: "every minute" } })).status, 400);
+});
+
+test("event log, stats, usage (always est.), manual work and calendar", async () => {
+  const log = (await call("/log")).json;
+  assert.ok(log.tasks.length > 0 && "tasksDone" in log.stats);
+  assert.equal((await call("/usage")).json.estimated, true);
+  const manual = (await call("/manual")).json;
+  assert.deepEqual(manual.map((m: any) => [m.id, m.status]), [["M-20261126-rhino-export", "waiting"], ["M-20261125-chrome-login", "picked-up"]]);
+  assert.match((await call("/manual/details?id=M-20261126-rhino-export")).json.markdown, /For FELIX local/);
+  assert.deepEqual((await call("/calendar")).json, { setup: true, items: [] });
+  const ics = fs.readFileSync(path.join(FIXTURES, "calendar.ics"));
+  const srv = http.createServer((_q, s) => s.end(ics));
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const r = await call("/calendar?limit=2", { env: { ICAL_URL: `http://127.0.0.1:${(srv.address() as any).port}/cal.ics` } });
+  srv.close();
+  assert.equal(r.status, 200);
+  assert.equal(r.json.setup, false);
+  const h = (await call("/health")).json;
+  assert.equal(h.ok, true);
+  assert.equal(h.sources.conversations.ok, false, "no routine set up");
+});
+
+test("missing token: plain message, no GitHub call", async () => {
+  const r = await call("/approvals", { env: { GITHUB_TOKEN: "" } });
+  assert.equal(r.status, 503);
+  assert.match(r.json.error, /no GitHub token/);
+});
+
+test("no response ever contains a secret", () => {
+  assert.ok(bodies.length > 20);
+  for (const b of bodies) assert.ok(!b.includes(TOKEN) && !b.includes(ROUTINE_TOKEN), b.slice(0, 200));
+});
+
+test("Cloudflare Access: signature, issuer, audience, expiry and email are all checked; fails closed", async () => {
+  const env = { ACCESS_TEAM_DOMAIN: fake.base, ACCESS_AUD: AUD, ALLOWED_EMAIL: EMAIL };
+  const req = (token?: string) => new Request(SITE, { headers: token ? { "cf-access-jwt-assertion": token } : {} });
+  assert.equal(await verifyAccess(req(fake.sign()), env), EMAIL);
+  const refused = async (r: Request, e: object = env, status = 403) => assert.rejects(verifyAccess(r, e as any), (x: any) => x.status === status);
+  await refused(req());
+  await refused(req(fake.sign({ email: "someone@example.com" })));
+  await refused(req(fake.sign({ aud: ["other"] })));
+  await refused(req(fake.sign({ iss: "https://evil.cloudflareaccess.com" })));
+  await refused(req(fake.sign({ exp: Math.floor(Date.now() / 1000) - 3600 })));
+  const t = fake.sign().split(".");
+  await refused(req(`${t[0]}.${Buffer.from(JSON.stringify({ iss: fake.base, aud: [AUD], email: EMAIL, exp: 9e9 })).toString("base64url")}.${t[2]}`));
+  await refused(req(`${Buffer.from('{"alg":"none"}').toString("base64url")}.${t[1]}.`));
+  await refused(req(fake.sign()), { ...env, ACCESS_AUD: "" }, 503);
+  await refused(req(fake.sign()), { ...env, ACCESS_TEAM_DOMAIN: "https://example.com" }, 503);
+});

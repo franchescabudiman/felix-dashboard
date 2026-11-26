@@ -22,7 +22,7 @@ export function LogoDot({ size = 20 }: { size?: number }) {
 export function Sidebar() {
   const pathname = usePathname();
   const { data } = useSource(() => approvals.pending(), "approvals");
-  const pending = data?.length ?? 0;
+  const pending = data?.filter((a) => !a.saved).length ?? 0;
 
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-[215px] flex-col border-r border-line bg-sidebar md:flex">

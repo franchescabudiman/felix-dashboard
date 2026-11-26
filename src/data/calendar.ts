@@ -27,4 +27,13 @@ const real: CalendarSource = {
   },
 };
 
-export const calendar = makeSource<CalendarSource>("calendar", { mock, real });
+// Same parser in the cloud worker; the link is a cloud secret (ICAL_URL), fetched there, cached 10 minutes.
+const cloud: CalendarSource = {
+  async upNext(limit = 3) {
+    const r = await getJson<{ setup: boolean; items: CalendarItem[] }>(`/api/cloud/calendar?limit=${limit}`);
+    if (r.setup) throw new Error("No calendar link in the cloud yet. Felix can walk you through adding it.");
+    return r.items;
+  },
+};
+
+export const calendar = makeSource<CalendarSource>("calendar", { mock, real, cloud });

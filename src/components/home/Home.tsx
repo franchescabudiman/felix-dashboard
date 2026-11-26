@@ -91,18 +91,22 @@ export function Home() {
     let reply = "";
     let failed = false;
     setMessages((m) => [...m, { role: "user", text }, { role: "felix", text: "" }]);
-    const patch = (text: string, error = false) =>
-      setMessages((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, text, error } : x)));
+    const patch = (p: Partial<Msg>) => setMessages((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, ...p } : x)));
     try {
       for await (const chunk of conversations.ask(text, ctl.signal, convoId.current)) {
+        if (typeof chunk !== "string") {
+          patch({ status: chunk.text, href: chunk.href });
+          continue;
+        }
         if (reply === "" && voice) setOrbState("speaking");
         reply += chunk;
-        patch(reply);
+        patch({ text: reply, status: undefined });
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
       failed = true;
-      patch(reply ? `${reply}\n\n${(err as Error).message}` : (err as Error).message || "Could not reach Felix.", true);
+      const e = err as Error & { href?: string; retry?: boolean };
+      patch({ text: reply ? `${reply}\n\n${e.message}` : e.message || "Could not reach Felix.", error: true, status: undefined, href: e.href, retry: e.retry ? text : undefined });
     }
     setStreaming(false);
     setOrbState("idle");
@@ -172,7 +176,7 @@ export function Home() {
           <Orb state={shown} levelRef={level} className="absolute inset-0" />
         </div>
         <div ref={panelWrap} className="pointer-events-none absolute inset-x-[18px] bottom-2 top-0 md:inset-x-0 md:bottom-3">
-          <ConversationPanel open={open} view={view} messages={messages} streaming={streaming} onView={setView} onClose={() => setOpen(false)} onNew={newConversation} onPick={pick} />
+          <ConversationPanel open={open} view={view} messages={messages} streaming={streaming} onView={setView} onClose={() => setOpen(false)} onNew={newConversation} onPick={pick} onRetry={(t) => send(t)} />
         </div>
       </div>
 

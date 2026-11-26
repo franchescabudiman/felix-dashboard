@@ -27,4 +27,10 @@ const real: SubagentsSource = {
   },
 };
 
-export const subagents = makeSource<SubagentsSource>("subagents", { mock, real });
+const cloud: SubagentsSource = {
+  async list() {
+    return (await fetchLog("/api/cloud")).subagents;
+  },
+};
+
+export const subagents = makeSource<SubagentsSource>("subagents", { mock, real, cloud });

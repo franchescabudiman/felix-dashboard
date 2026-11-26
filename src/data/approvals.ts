@@ -1,13 +1,24 @@
 import { emit, getJson, makeSource, modelAlias, postJson } from "./source";
-import type { Approval } from "./types";
+import type { Approval, ManualWork } from "./types";
 
 export interface ApprovalsSource {
   pending(): Promise<Approval[]>;
-  /** Updates the blocker in memory/blockers.md (Swify's file is never written), then tells Felix. Returns what was sent. */
+  /**
+   * Updates the blocker in memory/blockers.md (Swify's file is never written), then tells Felix (Mac) or leaves it in
+   * the repo for Felix's next turn (cloud). Returns one sentence saying exactly what happened.
+   */
   decide(id: string, decision: "approved" | "rejected", resend?: boolean): Promise<string>;
   /** Markdown of the approval's details_path, or null when it has none. */
   details(a: Approval): Promise<string | null>;
+  /** Manual work for the Mac (```manual blocks) that is not done yet. */
+  manual(): Promise<ManualWork[]>;
+  /** Mac only: hands a waiting item to Felix on this Mac. Returns one sentence saying what was sent. */
+  runManual(id: string, resend?: boolean): Promise<string>;
+  /** The item's handoff file (the steps for FELIX local). */
+  handoff(m: ManualWork): Promise<string>;
 }
+
+const sentFelix = (sent: string) => `Sent Felix “${sent}”. The reply goes to History.`;
 
 const mockItems: Approval[] = [
   {
@@ -31,6 +42,17 @@ const mockItems: Approval[] = [
   },
 ];
 
+let mockManual: ManualWork[] = [
+  {
+    id: "M-20261126-rhino-export",
+    title: "Export the laser-cut decor files from Rhino",
+    summary: "Needs Rhino on the Mac. Steps are in the handoff file.",
+    handoff: "outputs/handoffs/2026-11-26-rhino-export.md",
+    created: new Date(Date.now() - 40 * 60_000).toISOString(),
+    status: "waiting",
+  },
+];
+
 const mock: ApprovalsSource = {
   async pending() {
     return mockItems.filter((a) => a.status === "pending");
@@ -39,10 +61,21 @@ const mock: ApprovalsSource = {
     const item = mockItems.find((a) => a.id === id);
     if (item) item.status = decision;
     emit("approvals");
-    return `${decision === "approved" ? "Approved" : "Rejected"} ${id}`;
+    return sentFelix(`${decision === "approved" ? "Approved" : "Rejected"} ${id}`);
   },
   async details() {
     return null;
+  },
+  async manual() {
+    return mockManual;
+  },
+  async runManual(id) {
+    mockManual = mockManual.map((m) => (m.id === id ? { ...m, status: "picked-up" } : m));
+    emit("approvals");
+    return `Sent Felix “Manual work ${id}”.`;
+  },
+  async handoff(m) {
+    return `# For FELIX local: ${m.title}\n\nDemo handoff.`;
   },
 };
 
@@ -51,7 +84,7 @@ const real: ApprovalsSource = {
   pending: () => getJson<Approval[]>("/api/approvals"),
   async decide(id, decision, resend = false) {
     try {
-      return (await postJson<{ sent: string }>("/api/approvals/decide", { id, decision, resend, model: modelAlias() })).sent;
+      return sentFelix((await postJson<{ sent: string }>("/api/approvals/decide", { id, decision, resend, model: modelAlias() })).sent);
     } finally {
       // Refresh now on any outcome: a failed send comes back marked unsent.
       emit("approvals");
@@ -62,6 +95,44 @@ const real: ApprovalsSource = {
     if (!a.detailsPath) return null;
     return (await getJson<{ markdown: string }>(`/api/approvals/details?id=${encodeURIComponent(a.id)}`)).markdown;
   },
+  manual: () => getJson<ManualWork[]>("/api/manual"),
+  async runManual(id, resend = false) {
+    try {
+      await postJson("/api/manual/run", { id, resend, model: modelAlias() });
+      return `Sent Felix on this Mac “Manual work ${id}”. The reply goes to History.`;
+    } finally {
+      emit("approvals");
+      emit("conversations");
+    }
+  },
+  async handoff(m) {
+    return (await getJson<{ markdown: string }>(`/api/manual/handoff?id=${encodeURIComponent(m.id)}`)).markdown;
+  },
 };
 
-export const approvals = makeSource<ApprovalsSource>("approvals", { mock, real });
+// Felix's repo on GitHub. A decision is one commit that changes only the status line (Swify: a note in the inbox);
+// Felix sees it at its next turn, so the item says "Saved" until Felix has picked it up.
+const cloud: ApprovalsSource = {
+  pending: () => getJson<Approval[]>("/api/cloud/approvals"),
+  async decide(id, decision) {
+    try {
+      const r = await postJson<{ sent: string }>("/api/cloud/approvals/decide", { id, decision });
+      return `Saved “${r.sent}” in Felix's files. Felix sees it at its next turn.`;
+    } finally {
+      emit("approvals");
+    }
+  },
+  async details(a) {
+    if (!a.detailsPath) return null;
+    return (await getJson<{ markdown: string }>(`/api/cloud/approvals/details?id=${encodeURIComponent(a.id)}`)).markdown;
+  },
+  manual: () => getJson<ManualWork[]>("/api/cloud/manual"),
+  async runManual() {
+    throw new Error("Only the dashboard on your Mac can start Felix there.");
+  },
+  async handoff(m) {
+    return (await getJson<{ markdown: string }>(`/api/cloud/manual/details?id=${encodeURIComponent(m.id)}`)).markdown;
+  },
+};
+
+export const approvals = makeSource<ApprovalsSource>("approvals", { mock, real, cloud });

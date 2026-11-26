@@ -33,6 +33,23 @@ export interface Approval {
   sending?: boolean;
   /** Live only: telling Felix failed; "Tell Felix again" resends `decision`. */
   unsent?: { decision: "approved" | "rejected"; error: string };
+  /** Cloud only: the decision is saved in Felix's repo; `pickedUp` once Felix has acted on it. */
+  saved?: { decision: "approved" | "rejected"; at: string; pickedUp: boolean };
+}
+
+/** Work only the Mac can do: a ```manual block in Felix's blockers.md (see src/server/parse.ts, toManual). */
+export interface ManualWork {
+  id: string;
+  title: string;
+  summary: string;
+  /** outputs/handoffs/<file>.md: the steps for FELIX local. */
+  handoff: string;
+  created: string;
+  status: "waiting" | "picked-up" | "done" | "blocked";
+  /** Mac only, what this Mac told Felix: sending, sent (run ended with no error), or why it failed. */
+  sending?: boolean;
+  sent?: boolean;
+  unsent?: string;
 }
 
 export type SubagentStatus = "running" | "waiting" | "done" | "failed";
@@ -146,5 +163,6 @@ export interface Conversation {
   title: string;
   /** ISO string. */
   updated: string;
-  messages: { role: "user" | "felix"; text: string }[];
+  /** `href`: the cloud Felix session that is answering this message (cloud mode). */
+  messages: { role: "user" | "felix"; text: string; href?: string }[];
 }

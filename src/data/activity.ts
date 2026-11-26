@@ -38,4 +38,10 @@ const real: ActivitySource = {
   },
 };
 
-export const activity = makeSource<ActivitySource>("activity", { mock, real });
+const cloud: ActivitySource = {
+  async forTask(taskId) {
+    return (await fetchLog("/api/cloud")).activity[taskId] ?? [];
+  },
+};
+
+export const activity = makeSource<ActivitySource>("activity", { mock, real, cloud });

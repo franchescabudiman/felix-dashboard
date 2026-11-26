@@ -9,6 +9,12 @@ export interface Msg {
   role: "user" | "felix";
   text: string;
   error?: boolean;
+  /** Shown until reply text arrives, e.g. "Felix is working on it." */
+  status?: string;
+  /** The cloud session answering this message. */
+  href?: string;
+  /** Set on a failed message that can be sent again (the user's text). */
+  retry?: string;
 }
 
 interface Props {
@@ -20,9 +26,16 @@ interface Props {
   onClose: () => void;
   onNew: () => void;
   onPick: (c: Conversation) => void;
+  onRetry: (text: string) => void;
 }
 
-export function ConversationPanel({ open, view, messages, streaming, onView, onClose, onNew, onPick }: Props) {
+const SessionLink = ({ href }: { href: string }) => (
+  <a href={href} target="_blank" rel="noopener noreferrer" className="ml-1.5 whitespace-nowrap text-accent-text underline decoration-line-strong underline-offset-4 hover:text-ink">
+    Open session
+  </a>
+);
+
+export function ConversationPanel({ open, view, messages, streaming, onView, onClose, onNew, onPick, onRetry }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const { data: past, error } = useSource(() => conversations.history(), "conversations");
 
@@ -72,8 +85,14 @@ export function ConversationPanel({ open, view, messages, streaming, onView, onC
           messages.length === 0 ? <p className="text-[13px] text-ink-3">New conversation. Ask below.</p> :
           <ol className="flex flex-col gap-3 text-[14px] leading-relaxed">
             {messages.map((m, i) => (
-              <li key={i} className={`whitespace-pre-line ${m.role === "user" ? "text-ink-3" : m.error ? "text-st-fail" : "text-ink"}`}>
-                {m.text}
+              <li key={i} className={`whitespace-pre-line ${m.role === "user" ? "text-ink-3" : m.error ? "text-st-fail" : m.status && !m.text ? "text-ink-2" : "text-ink"}`}>
+                {m.text || m.status}
+                {m.href && <SessionLink href={m.href} />}
+                {m.retry && (
+                  <button type="button" onClick={() => onRetry(m.retry!)} className="ml-1.5 text-accent-text underline decoration-line-strong underline-offset-4 hover:text-ink">
+                    Try again
+                  </button>
+                )}
                 {m.role === "felix" && streaming && i === messages.length - 1 && (
                   <span aria-hidden className="ml-0.5 inline-block h-[14px] w-[2px] translate-y-[2px] bg-accent-text" style={{ animation: "caret-blink 1s steps(1) infinite" }} />
                 )}

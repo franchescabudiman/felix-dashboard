@@ -5,10 +5,26 @@ import { Section, Select, SettingRow, Toggle } from "@/components/ui";
 import { usage, useSource } from "@/data";
 import { postJson } from "@/data/source";
 import { formatClock } from "@/lib/time";
-import { PANELS, updateSettings, useDemoActive, useSettings, type Panel } from "@/lib/settings";
+import { PANELS, onMac, updateSettings, useDemoActive, useSettings, whereOf, type Panel, type Where } from "@/lib/settings";
 
 type Health = { ok: boolean; reason: string };
-interface HealthReport { dir: string; ok: boolean; sources?: Partial<Record<Panel, Health>> }
+interface HealthReport { dir: string; ok: boolean; reason?: string; sources?: Partial<Record<Panel, Health>> }
+
+/** Cloud / This Mac. "This Mac" works only on the Mac's own server (localhost) while it answers /api/health. */
+function WhereSwitch({ where, macOk }: { where: Where; macOk: boolean }) {
+  const opt = (w: Where, label: string, disabled = false) => (
+    <button key={w} type="button" role="radio" aria-checked={where === w} disabled={disabled} onClick={() => updateSettings({ where: w })}
+      className={`h-7 rounded-md px-3 text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${where === w ? "bg-hover text-ink" : "text-ink-3 hover:text-ink"}`}>
+      {label}
+    </button>
+  );
+  return (
+    <span role="radiogroup" aria-label="Where Felix runs" className="flex rounded-lg border border-line-strong p-0.5">
+      {opt("cloud", "Cloud")}
+      {opt("mac", "This Mac", !macOk)}
+    </span>
+  );
+}
 
 /** Paste the private iCal link. It is saved on this computer only and never shown again. */
 function CalendarLink({ health, onSaved }: { health?: Health; onSaved: () => void }) {
@@ -58,7 +74,18 @@ export default function Settings() {
   const { data: u, error: uErr } = useSource(() => usage.current(), "usage");
   const [folder, setFolder] = useState<HealthReport | null>(null);
   const [tick, setTick] = useState(0);
-  useEffect(() => { fetch("/api/health").then((r) => r.json()).then(setFolder).catch(() => setFolder({ dir: "unknown", ok: false })); }, [tick]);
+  const where = whereOf(s);
+  const [macOk, setMacOk] = useState(false);
+  useEffect(() => {
+    if (onMac()) fetch("/api/health").then((r) => setMacOk(r.ok), () => setMacOk(false));
+  }, []);
+  useEffect(() => {
+    setFolder(null);
+    fetch(where === "mac" ? "/api/health" : "/api/cloud/health").then(async (r) => {
+      const j = await r.json();
+      setFolder(r.ok ? j : { dir: j.error ?? "Could not be read.", ok: false });
+    }).catch(() => setFolder({ dir: "Could not be reached.", ok: false }));
+  }, [tick, where]);
   const health = folder?.sources;
   const setLive = (p: Panel, on: boolean) => updateSettings({ live: on ? [...s.live, p] : s.live.filter((x) => x !== p) });
 
@@ -70,6 +97,14 @@ export default function Settings() {
       </div>
 
       <div className="mt-6 flex flex-col gap-4">
+        <Section title="Where Felix runs">
+          <SettingRow label="Felix" hint={where === "cloud"
+            ? `In the cloud: works with your Mac off.${onMac() ? "" : " This Mac can be chosen when you open the dashboard on your Mac."}`
+            : "On this Mac: its Felix folder and Claude Code."}>
+            <WhereSwitch where={where} macOk={macOk} />
+          </SettingRow>
+        </Section>
+
         <Section title="Voice">
           <SettingRow label="Voice"><Toggle label="Voice" on={s.voiceOn} onChange={(v) => updateSettings({ voiceOn: v })} /></SettingRow>
           <SettingRow label="Wake word" hint="Say “Hey Felix”. Works while the app is open."><Toggle label="Wake word" on={s.wakeWord} onChange={(v) => updateSettings({ wakeWord: v })} /></SettingRow>
@@ -78,13 +113,22 @@ export default function Settings() {
         </Section>
 
         <Section title="Model">
-          <SettingRow label="Felix runs on" hint="Used for messages, approvals and retries sent from here."><Select label="Model" value={s.model} options={["Opus", "Sonnet", "Haiku"]} onChange={(v) => updateSettings({ model: v })} /></SettingRow>
+          <SettingRow label="Felix runs on" hint="For messages, approvals and retries sent on this Mac. Subagents use the models Felix picks for each task."><Select label="Model" value={s.model} options={["Opus", "Sonnet", "Haiku"]} onChange={(v) => updateSettings({ model: v })} /></SettingRow>
         </Section>
 
         <Section title="Connected sources">
-          <SettingRow label="Felix folder" hint={folder ? `${folder.dir} (set with FELIX_DIR)` : " "}>{folder === null ? null : <Dot ok={folder.ok} />}</SettingRow>
-          <CalendarLink health={health?.calendar} onSaved={() => setTick((t) => t + 1)} />
-          <SettingRow label="Tailscale" hint="Phone access, set up in a later phase"><Dot ok={false} /></SettingRow>
+          {where === "mac" ? (
+            <>
+              <SettingRow label="Felix folder" hint={folder ? `${folder.dir} (set with FELIX_DIR)` : " "}>{folder === null ? null : <Dot ok={folder.ok} />}</SettingRow>
+              <CalendarLink health={health?.calendar} onSaved={() => setTick((t) => t + 1)} />
+            </>
+          ) : (
+            <>
+              <SettingRow label="Felix's files" hint={folder ? folder.reason || folder.dir : "Checking…"}>{folder === null ? null : <Dot ok={folder.ok} />}</SettingRow>
+              <SettingRow label="Calendar link" hint={health?.calendar?.reason ?? "Checking…"}>{health?.calendar && <Dot ok={health.calendar.ok} />}</SettingRow>
+            </>
+          )}
+          <SettingRow label="Phone app" hint="Open the cloud address on your phone, then Share → Add to Home Screen."><span /></SettingRow>
           {PANELS.map((p) => {
             const live = s.live.includes(p);
             const h = health?.[p];
@@ -105,7 +149,9 @@ export default function Settings() {
               <Row limit={u.fiveHour} color="var(--color-blue-bar)" estimated={u.estimated} />
               <Row limit={u.weekly} color="var(--color-plum-bar)" estimated={u.estimated} />
               <p className="text-[12px] text-ink-3">
-                {s.live.includes("usage")
+                {s.live.includes("usage") && where === "cloud"
+                  ? `A copy of your Mac's last numbers${u.asOf ? ` from ${formatClock(new Date(u.asOf))}` : ""}, shared by Felix's backup, so always est. Never read by asking the model.`
+                  : s.live.includes("usage")
                   ? `Read from Claude Code's status line${u.asOf ? ` at ${formatClock(new Date(u.asOf))}` : ""}, never by asking the model.${u.estimated ? " Marked est. because the numbers are older than 15 minutes or a limit has reset since." : ""}`
                   : "Demo numbers. Switch Usage to live above for Claude Code's own numbers."}
               </p>

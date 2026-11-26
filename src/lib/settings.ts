@@ -19,7 +19,10 @@ export interface Settings {
   voice: string;
   model: string;
   ambient: boolean;
+  /** Where Felix runs: "cloud" (default, works with the Mac off) or "mac" (this Mac's local server; only on localhost). */
+  where: Where;
 }
+export type Where = "cloud" | "mac";
 
 const DEFAULTS: Settings = {
   // Knowledge reads Felix's real graph already; the other panels are wired in Phase 3.
@@ -30,6 +33,7 @@ const DEFAULTS: Settings = {
   voice: "System default",
   model: "Sonnet",
   ambient: false,
+  where: "cloud",
 };
 
 const KEY = "felix.settings.v2";
@@ -73,7 +77,13 @@ export function useSettings(): Settings {
   return useSyncExternalStore(subscribe, getSettings, () => DEFAULTS);
 }
 
-export type DataMode = "mock" | "real";
-export const getDataMode = (panel: Panel): DataMode => (getSettings().live.includes(panel) ? "real" : "mock");
+/** True when this page came from the Mac's own server (the only place "This Mac" can work). */
+export const onMac = () => typeof window !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+/** The mode in force: "mac" only when chosen and the page is served by this Mac. */
+export const whereOf = (s: Settings): Where => (s.where === "mac" && onMac() ? "mac" : "cloud");
+
+export type DataMode = "mock" | Where;
+export const modeOf = (s: Settings, panel: Panel): DataMode => (s.live.includes(panel) ? whereOf(s) : "mock");
+export const getDataMode = (panel: Panel): DataMode => modeOf(getSettings(), panel);
 /** True while any panel still shows demo data. */
 export const useDemoActive = () => useSettings().live.length < PANELS.length;

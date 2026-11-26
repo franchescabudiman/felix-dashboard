@@ -30,4 +30,7 @@ const mock: UsageSource = {
 // Claude Code's own plan-limit numbers, saved by Felix's status line (no model calls); "est." when stale.
 const real: UsageSource = { current: () => getJson<Usage>("/api/usage") };
 
-export const usage = makeSource<UsageSource>("usage", { mock, real });
+// A copy of the Mac's last numbers, shared by Felix's backup; always shown as est.
+const cloud: UsageSource = { current: () => getJson<Usage>("/api/cloud/usage") };
+
+export const usage = makeSource<UsageSource>("usage", { mock, real, cloud });

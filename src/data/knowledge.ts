@@ -1,4 +1,4 @@
-import { makeSource } from "./source";
+import { getJson, makeSource } from "./source";
 import { categoryOf } from "./kg-category";
 import type { KnowledgeGraph, KnowledgeNode, NoteView } from "./types";
 
@@ -53,4 +53,14 @@ const real: KnowledgeSource = {
   },
 };
 
-export const knowledge = makeSource<KnowledgeSource>("knowledge", { mock, real });
+// graph.json and notes from Felix's repo (notes only in memory/ and swify/memory/, same deny rules as the Mac).
+const cloud: KnowledgeSource = {
+  async graph() {
+    return getJson<KnowledgeGraph>("/api/cloud/knowledge/graph");
+  },
+  async readNote(node) {
+    return getJson<NoteView>(`/api/cloud/knowledge/note?path=${encodeURIComponent(node.path ?? "")}`);
+  },
+};
+
+export const knowledge = makeSource<KnowledgeSource>("knowledge", { mock, real, cloud });

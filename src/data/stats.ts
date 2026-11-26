@@ -19,4 +19,11 @@ const real: StatsSource = {
   },
 };
 
-export const stats = makeSource<StatsSource>("stats", { mock, real });
+// Same numbers from the event log Felix's backup copies to the repo, plus approvals decided in the cloud today.
+const cloud: StatsSource = {
+  async today() {
+    return (await fetchLog("/api/cloud")).stats;
+  },
+};
+
+export const stats = makeSource<StatsSource>("stats", { mock, real, cloud });

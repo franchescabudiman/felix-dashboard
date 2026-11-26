@@ -46,17 +46,25 @@ export function UpNextCard() {
   );
 }
 
+/** Cloud: what is true about a decision saved in Felix's repo, and no more. */
+export const SavedText = ({ a }: { a: Approval }) => {
+  const word = a.saved?.decision === "approved" ? "Approved" : "Rejected";
+  return a.saved?.pickedUp ? <>{word}. Felix picked it up.</> : <>{word} and saved. Felix sees it at its next turn.</>;
+};
+
 export function ApprovalCard() {
   const { data, error } = useSource(() => approvals.pending(), "approvals");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ id: string; title: string; text: string } | null>(null);
-  const top = data?.[0];
+  // Cloud decisions stay listed as "saved" until Felix picks them up; items that still need her come first.
+  const open = data?.filter((a) => !a.saved) ?? [];
+  const top = open[0] ?? data?.[0];
 
   const decide = async (a: Approval, decision: "approved" | "rejected", resend = false) => {
     setBusy(true);
     try {
-      setNote({ id: a.id, title: a.title, text: `Sent Felix “${await approvals.decide(a.id, decision, resend)}”.` });
+      setNote({ id: a.id, title: a.title, text: await approvals.decide(a.id, decision, resend) });
     } catch (e) {
       setNote({ id: a.id, title: a.title, text: (e as Error).message });
     } finally {
@@ -66,10 +74,10 @@ export function ApprovalCard() {
   };
   // An item's own sending or failed state replaces its note; a note about another item names that item.
   const own = note && data?.find((a) => a.id === note.id);
-  const noteText = !note || own?.sending || own?.unsent ? "" : note.id === top?.id ? note.text : `${note.title}: ${note.text}`;
+  const noteText = !note || own?.sending || own?.unsent || own?.saved ? "" : note.id === top?.id ? note.text : `${note.title}: ${note.text}`;
 
   return (
-    <Card title="Needs approval" corner={data?.length ? <span className="text-plum-bar">{data.length}</span> : undefined}>
+    <Card title="Needs approval" corner={open.length ? <span className="text-plum-bar">{open.length}</span> : undefined}>
       {top ? (
         confirming ? (
           <div role="group" aria-label="Confirm approval">
@@ -89,13 +97,14 @@ export function ApprovalCard() {
             <p className="mt-1 text-[12.5px] text-ink-3">{top.summary}</p>
             {top.sending && <p role="status" className="mt-1 text-[12.5px] text-accent-text">Sending to Felix. The reply goes to History.</p>}
             {top.unsent && <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{top.unsent.error}</p>}
+            {top.saved && <p role="status" className="mt-1 text-[12.5px] text-accent-text"><SavedText a={top} /></p>}
             {noteText && <p role="status" className="mt-1 text-[12.5px] text-accent-text">{noteText}</p>}
             <div className="mt-3 flex gap-2">
               {top.unsent ? (
                 <button type="button" disabled={busy} onClick={() => decide(top, top.unsent!.decision, true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white disabled:opacity-60">
                   Tell Felix again
                 </button>
-              ) : !top.sending && (
+              ) : !top.sending && !top.saved && (
                 <button type="button" onClick={() => setConfirming(true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white">
                   Approve
                 </button>

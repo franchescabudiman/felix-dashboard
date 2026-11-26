@@ -41,6 +41,33 @@ related: ["[[index]]"]
   created: 2026-11-20
   status: approved
   ```
+- 2026-11-26 · [[felix]] · Manual work for the Mac: export decor files from Rhino
+  ```manual
+  id: M-20261126-rhino-export
+  title: Export the laser-cut decor files from Rhino
+  summary: Needs Rhino on the Mac. Steps are in the handoff file.
+  handoff: outputs/handoffs/2026-11-26-rhino-export.md
+  created: 2026-11-26
+  status: waiting
+  ```
+- 2026-11-25 · [[felix]] · Manual work already started on the Mac
+  ```manual
+  id: M-20261125-chrome-login
+  title: Renew the Google login in Chrome
+  summary: Needs the logged-in browser on the Mac.
+  handoff: outputs/handoffs/2026-11-25-chrome-login.md
+  created: 2026-11-25
+  status: picked-up
+  ```
+- 2026-11-24 · [[felix]] · Finished manual work (hidden)
+  ```manual
+  id: M-20261124-done
+  title: Finished item
+  summary: Done on the Mac.
+  handoff: outputs/handoffs/2026-11-24-done.md
+  created: 2026-11-24
+  status: done
+  ```
 
 ## Resolved
 - 2026-11-20 · [[felix]] · Nothing here is real.

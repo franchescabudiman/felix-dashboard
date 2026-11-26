@@ -2,6 +2,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { startLive } from "@/data/live";
+import { useSettings, whereOf } from "@/lib/settings";
 import { NAV, isActive } from "./nav";
 import { NotificationsBell } from "./NotificationsBell";
 import { Sidebar } from "./Sidebar";
@@ -11,7 +12,12 @@ import { UsageRing } from "./UsageRing";
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const title = NAV.find((n) => isActive(n.href, pathname))?.label ?? "Felix";
-  useEffect(() => startLive(), []);
+  const where = whereOf(useSettings());
+  useEffect(() => startLive(where), [where]);
+  // Installable app (phone): static files only, see public/sw.js. Not in dev, where files change on every save.
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }, []);
 
   return (
     <div className="min-h-dvh">
@@ -25,7 +31,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <UsageRing />
           </div>
         </header>
-        <main className="flex flex-1 flex-col pb-[78px] md:pb-0">{children}</main>
+        <main className="flex flex-1 flex-col pb-[calc(78px+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
       </div>
     </div>
   );

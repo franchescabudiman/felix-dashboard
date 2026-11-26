@@ -1,13 +1,19 @@
-import { emit, getJson, makeSource, modelAlias } from "./source";
+import { emit, getJson, makeSource, modelAlias, postJson } from "./source";
 import type { Conversation } from "./types";
+
+/** A status line shown in place of the reply until text arrives (e.g. "Felix is working on it" + its session link). */
+export interface ChatStatus { t: "status"; text: string; href?: string }
+/** What a chat transport yields: reply text chunks, or status lines. Errors may carry `href` (session) and `retry`. */
+export type ChatEvent = string | ChatStatus;
 
 export interface ConversationsSource {
   history(): Promise<Conversation[]>;
   /**
-   * Streams Felix's reply as text chunks. The real source posts to /api/agent/ask, where the local server runs
-   * `claude -p --output-format stream-json` in FELIX_DIR, continuing this conversation's own session.
+   * The chat transport (pluggable): send one message, get an async stream of reply text and status events; abort with
+   * `signal`. Mac: /api/agent/ask runs `claude -p --output-format stream-json` in FELIX_DIR, continuing this
+   * conversation's session. Cloud: see `cloudAsk`.
    */
-  ask(message: string, signal?: AbortSignal, conversationId?: string): AsyncGenerator<string>;
+  ask(message: string, signal?: AbortSignal, conversationId?: string): AsyncGenerator<ChatEvent>;
   /** Saves a finished exchange to History. */
   save(c: Conversation): Promise<void>;
 }
@@ -113,4 +119,49 @@ const real: ConversationsSource = {
   },
 };
 
-export const conversations = makeSource<ConversationsSource>("conversations", { mock, real });
+interface Sent { state: "working" | "noted"; turn: { id: string; n: number; sessionUrl?: string }; warning?: string }
+
+/**
+ * Cloud transport. The message is saved to Felix's repo inbox; if Felix's routine is set up (Worker secrets), the
+ * worker also starts a new cloud session with the message and recent turns, and that session writes its reply to
+ * memory/inbox/replies/<conversation>-<n>.md. Without a routine it is a note Felix answers at its next turn.
+ * This page then checks for the reply file (GitHub reads, never the model) and shows it when it appears.
+ * Seam: a transport that streams from a live cloud session can replace this function; the interface stays the same.
+ */
+async function* cloudAsk(message: string, signal?: AbortSignal, conversationId = "default"): AsyncGenerator<ChatEvent> {
+  yield { t: "status", text: "Sending to Felix…" };
+  const r = await postJson<Sent>("/api/cloud/chat/send", { message, conversationId });
+  emit("conversations");
+  const routine = r.state === "working";
+  const href = r.turn.sessionUrl;
+  yield {
+    t: "status", href,
+    text: routine ? `Felix is working on it.${r.warning ? ` ${r.warning}` : ""}` : "Saved for Felix. Felix reads it at its next turn and answers here.",
+  };
+  const until = Date.now() + (routine ? 20 : 10) * 60_000;
+  while (Date.now() < until) {
+    await sleep(routine ? 10_000 : 30_000, signal);
+    if (document.visibilityState === "hidden") continue;
+    const q = `conversation=${encodeURIComponent(conversationId)}&n=${r.turn.n}`;
+    const { reply } = await getJson<{ reply: string | null }>(`/api/cloud/chat/reply?${q}`).catch(() => ({ reply: null }));
+    if (reply) {
+      emit("conversations");
+      yield reply;
+      return;
+    }
+  }
+  throw Object.assign(
+    new Error(routine ? "No reply yet. Felix may still be working; the answer will show in History." : "No reply yet. Felix answers at its next turn; it will show in History."),
+    { href, retry: routine },
+  );
+}
+
+const cloud: ConversationsSource = {
+  history: () => getJson<Conversation[]>("/api/cloud/chat/history"),
+  ask: cloudAsk,
+  async save() {
+    emit("conversations");
+  },
+};
+
+export const conversations = makeSource<ConversationsSource>("conversations", { mock, real, cloud });

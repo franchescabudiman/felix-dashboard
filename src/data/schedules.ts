@@ -4,7 +4,7 @@ import type { NewSchedule, Schedule } from "./types";
 
 export interface SchedulesSource {
   list(): Promise<Schedule[]>;
-  /** Adds a job to schedules.json in the Felix folder and reloads launchd (macOS). */
+  /** Adds a job to schedules.json (Mac: and reloads launchd; cloud: Felix creates the cloud task at its next turn). */
   create(s: NewSchedule): Promise<Schedule>;
 }
 
@@ -36,4 +36,14 @@ const real: SchedulesSource = {
   },
 };
 
-export const schedules = makeSource<SchedulesSource>("schedules", { mock, real });
+// schedules.json in Felix's repo. Felix creates the matching cloud scheduled task at its next turn.
+const cloud: SchedulesSource = {
+  list: () => getJson<Schedule[]>("/api/cloud/schedules"),
+  async create(s) {
+    const r = await postJson<{ schedule: Schedule }>("/api/cloud/schedules", { name: s.name, prompt: s.task, schedule: s.schedule });
+    emit("schedules");
+    return r.schedule;
+  },
+};
+
+export const schedules = makeSource<SchedulesSource>("schedules", { mock, real, cloud });

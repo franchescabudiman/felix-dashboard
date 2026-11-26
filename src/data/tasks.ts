@@ -51,4 +51,14 @@ const real: TasksSource = {
   },
 };
 
-export const tasks = makeSource<TasksSource>("tasks", { mock, real });
+// The event log as of Felix's last backup. Retry starts Claude Code, which only the Mac's server can do.
+const cloud: TasksSource = {
+  async list() {
+    return (await fetchLog("/api/cloud")).tasks;
+  },
+  async retry() {
+    throw new Error("Retry works when Felix runs on this Mac. In the cloud, ask Felix in a message.");
+  },
+};
+
+export const tasks = makeSource<TasksSource>("tasks", { mock, real, cloud });

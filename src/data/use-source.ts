@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useSettings } from "@/lib/settings";
+import { modeOf, useSettings, type Panel } from "@/lib/settings";
 import { subscribeBus, version, type Topic } from "./bus";
 
 export interface SourceState<T> {
@@ -11,11 +11,11 @@ export interface SourceState<T> {
 }
 
 /**
- * Reads a panel's data. Refetches when the Demo data setting flips or the topic changes.
+ * Reads a panel's data. Refetches when the Demo data or Where Felix runs setting flips, or the topic changes.
  * The UI only ever reads plain data; it never calls the model.
  */
 export function useSource<T>(fn: () => Promise<T>, topic: Topic, key = ""): SourceState<T> {
-  const live = useSettings().live.includes(topic);
+  const mode = modeOf(useSettings(), topic as Panel);
   const v = useSyncExternalStore(subscribeBus, () => version(topic), () => 0);
   const fnRef = useRef(fn);
   fnRef.current = fn;
@@ -30,7 +30,7 @@ export function useSource<T>(fn: () => Promise<T>, topic: Topic, key = ""): Sour
     return () => {
       live = false;
     };
-  }, [live, v, key]);
+  }, [mode, v, key]);
 
   return state;
 }
