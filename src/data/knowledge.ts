@@ -1,88 +1,63 @@
-import { makeSource, notWired } from "./source";
-import type { KnowledgeGraph, KnowledgeNote } from "./types";
+import { makeSource } from "./source";
+import { categoryOf } from "./kg-category";
+import type { KnowledgeGraph, KnowledgeNode, NoteView } from "./types";
 
 export interface KnowledgeSource {
   graph(): Promise<KnowledgeGraph>;
-  note(id: string): Promise<KnowledgeNote>;
-  search(query: string): Promise<{ id: string; label: string }[]>;
+  /** The note as markdown, for the read view. */
+  readNote(node: KnowledgeNode): Promise<NoteView>;
 }
 
-const graph: KnowledgeGraph = {
-  noteCount: 148,
-  connectionCount: 412,
-  nodes: [
-    { id: "me", label: "Franchesca", kind: "me", x: 670, y: 525 },
-    { id: "swify", label: "Swify", kind: "project", x: 497, y: 439 },
-    { id: "yuma", label: "YUMA", kind: "project", x: 833, y: 419 },
-    { id: "felix", label: "Felix", kind: "project", x: 679, y: 362 },
-    { id: "ana", label: "Ana", kind: "person", x: 420, y: 371 },
-    { id: "maya", label: "Maya", kind: "person", x: 391, y: 525 },
-    { id: "alex", label: "Alex", kind: "person", x: 929, y: 545 },
-    { id: "mom", label: "Mom", kind: "person", x: 795, y: 660 },
-    { id: "invoices", label: "Invoices", kind: "file", x: 545, y: 333 },
-    { id: "bookings", label: "bookings.csv", kind: "file", x: 362, y: 439 },
-    { id: "pl", label: "P&L sheet", kind: "file", x: 420, y: 602 },
-    { id: "timesheet", label: "Timesheet", kind: "file", x: 948, y: 352 },
-    { id: "aichips", label: "AI chips", kind: "idea", x: 814, y: 314 },
-    { id: "indonesia", label: "Indonesia e-commerce", kind: "idea", x: 795, y: 564 },
-    { id: "petsitting", label: "Pet sitting", kind: "idea", x: 881, y: 496 },
-    { id: "decor", label: "Laser-cut decor", kind: "idea", x: 929, y: 679 },
-    { id: "bullets", label: "Prefers bullet replies", kind: "memory", x: 545, y: 612 },
-    { id: "santaclara", label: "Lives in Santa Clara", kind: "memory", x: 660, y: 679 },
-    { id: "noworkemail", label: "No work email", kind: "memory", x: 478, y: 679 },
-  ],
-  edges: [
-    ["swify", "ana"], ["swify", "bookings"], ["swify", "maya"], ["swify", "pl"], ["swify", "noworkemail"],
-    ["swify", "invoices"], ["swify", "me"], ["swify", "petsitting"], ["felix", "invoices"], ["felix", "aichips"],
-    ["felix", "me"], ["yuma", "aichips"], ["yuma", "timesheet"], ["yuma", "me"], ["yuma", "alex"],
-    ["me", "alex"], ["me", "indonesia"], ["me", "mom"], ["me", "decor"], ["me", "bullets"], ["me", "santaclara"],
-    ["petsitting", "indonesia"], ["mom", "decor"], ["bullets", "noworkemail"],
-  ].map(([from, to]) => ({ from, to })),
-};
+const mk = (id: string, label: string, kind: string, summary = ""): KnowledgeNode => ({
+  id, label, title: label, kind, category: categoryOf(kind), summary,
+  isMe: id === "me", isProject: kind === "project",
+});
 
-const notes: Record<string, KnowledgeNote> = {
-  swify: {
-    id: "swify",
-    name: "Swify",
-    typeLabel: "Project · cleaning business",
-    summary: "Co-owned. Mostly residential clients in the South Bay. Invoices go out on the 1st.",
-    connections: 14,
-    files: ["bookings.csv", "P&L"],
-    people: ["Maya", "Ana"],
-    updated: new Date(new Date().setHours(15, 12, 0, 0)).toISOString(),
-  },
-};
+const nodes = [
+  mk("me", "Franchesca", "person"),
+  mk("swify", "Swify", "project", "Co-owned. Mostly residential clients in the South Bay. Invoices go out on the 1st."),
+  mk("yuma", "YUMA", "project"), mk("felix", "Felix", "project"),
+  mk("ana", "Ana", "person"), mk("maya", "Maya", "person"), mk("alex", "Alex", "person"), mk("mom", "Mom", "person"),
+  mk("invoices", "Invoices", "account"), mk("bookings", "bookings.csv", "backup"), mk("pl", "P&L sheet", "backup"), mk("timesheet", "Timesheet", "backup"),
+  mk("aichips", "AI chips", "concept"), mk("indonesia", "Indonesia e-commerce", "concept"), mk("petsitting", "Pet sitting", "concept"),
+  mk("decor", "Laser-cut decor", "concept"),
+  mk("bullets", "Prefers bullet replies", "decision"), mk("santaclara", "Lives in Santa Clara", "log"), mk("noworkemail", "No work email", "decision"),
+];
+const edges: [string, string][] = [
+  ["swify", "ana"], ["swify", "bookings"], ["swify", "maya"], ["swify", "pl"], ["swify", "noworkemail"], ["swify", "invoices"], ["swify", "me"],
+  ["swify", "petsitting"], ["felix", "invoices"], ["felix", "aichips"], ["felix", "me"], ["yuma", "aichips"], ["yuma", "timesheet"], ["yuma", "me"],
+  ["yuma", "alex"], ["me", "alex"], ["me", "indonesia"], ["me", "mom"], ["me", "decor"], ["me", "bullets"], ["me", "santaclara"],
+  ["petsitting", "indonesia"], ["mom", "decor"], ["bullets", "noworkemail"],
+];
 
 const mock: KnowledgeSource = {
   async graph() {
-    return graph;
+    // `?nodes=N` pads the demo graph with random notes, to test layout speed.
+    const extra = typeof window === "undefined" ? 0 : Number(new URLSearchParams(window.location.search).get("nodes")) || 0;
+    if (!extra) return { noteCount: 148, connectionCount: 412, nodes, edges, groups: [] };
+    const kinds = ["person", "decision", "concept", "service", "tool", "log"];
+    const more = Array.from({ length: extra }, (_, i) => mk(`x${i}`, `Note ${i}`, kinds[i % kinds.length]));
+    const ids = nodes.map((n) => n.id);
+    const moreEdges: [string, string][] = more.flatMap((n, i) => [[n.id, i < 40 ? ids[i % ids.length] : more[(i * 7) % i].id] as [string, string], [n.id, more[(i * 13 + 5) % extra].id] as [string, string]]).filter(([a, b]) => a !== b);
+    return { noteCount: nodes.length + extra, connectionCount: edges.length + moreEdges.length, nodes: [...nodes, ...more], edges: [...edges, ...moreEdges], groups: [] };
   },
-  async note(id) {
-    const n = graph.nodes.find((x) => x.id === id);
-    return (
-      notes[id] ?? {
-        id,
-        name: n?.label ?? id,
-        typeLabel: n?.kind ?? "Note",
-        summary: "",
-        connections: graph.edges.filter((e) => e.from === id || e.to === id).length,
-        files: [],
-        people: [],
-        updated: new Date().toISOString(),
-      }
-    );
-  },
-  async search(query) {
-    const q = query.trim().toLowerCase();
-    return graph.nodes.filter((n) => q && n.label.toLowerCase().includes(q)).map(({ id, label }) => ({ id, label }));
+  async readNote(node) {
+    return { markdown: `# ${node.title}\n\n${node.summary || "Demo note."}` };
   },
 };
 
-// Phase 3: parse memory/**/*.md and swify/memory/**/*.md (frontmatter type, [[wikilinks]]), watch for changes.
+// Phase 2: reads Felix's real graph through the local Next server (src/app/api/knowledge/*).
 const real: KnowledgeSource = {
-  graph: notWired("knowledge.graph"),
-  note: notWired("knowledge.note"),
-  search: notWired("knowledge.search"),
+  async graph() {
+    const res = await fetch("/api/knowledge/graph");
+    if (!res.ok) throw new Error(`knowledge.graph: ${(await res.json().catch(() => ({}))).error ?? res.status}`);
+    return res.json();
+  },
+  async readNote(node) {
+    const res = await fetch(`/api/knowledge/note?path=${encodeURIComponent(node.path ?? "")}`);
+    if (!res.ok) throw new Error("knowledge.readNote: note not found");
+    return res.json();
+  },
 };
 
-export const knowledge = makeSource<KnowledgeSource>({ mock, real });
+export const knowledge = makeSource<KnowledgeSource>("knowledge", { mock, real });

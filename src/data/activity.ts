@@ -28,4 +28,4 @@ const mock: ActivitySource = {
 // Phase 3: from the hook event log.
 const real: ActivitySource = { forTask: notWired("activity.forTask") };
 
-export const activity = makeSource<ActivitySource>({ mock, real });
+export const activity = makeSource<ActivitySource>("activity", { mock, real });

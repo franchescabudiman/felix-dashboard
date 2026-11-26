@@ -28,4 +28,4 @@ const mock: SchedulesSource = {
 
 const real: SchedulesSource = { list: notWired("schedules.list"), create: notWired("schedules.create") };
 
-export const schedules = makeSource<SchedulesSource>({ mock, real });
+export const schedules = makeSource<SchedulesSource>("schedules", { mock, real });

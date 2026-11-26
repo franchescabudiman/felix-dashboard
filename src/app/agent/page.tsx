@@ -1,5 +1,203 @@
-import { EmptyState } from "@/components/Placeholder";
+"use client";
+import { useState } from "react";
+import { activity, approvals, schedules, stats, tasks, useSource } from "@/data";
+import type { Approval, Task } from "@/data";
+import { formatAgo, formatClock, formatElapsed } from "@/lib/time";
 
-export default function Agent() {
-  return <EmptyState title="Agent" line="Tasks, approvals and activity arrive in the next phase." />;
+const DOT: Record<Task["status"], string> = {
+  running: "bg-st-run shadow-[0_0_0_3px_rgba(154,103,240,0.22)]", queued: "bg-st-wait", waiting: "bg-st-wait", done: "bg-st-done", failed: "bg-st-fail",
+};
+const sameDay = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
+const doneText = (t: Task) =>
+  `${t.status} · ${t.finishedAt ? (sameDay(t.finishedAt) ? formatClock(new Date(t.finishedAt)) : new Date(t.finishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })) : ""}`;
+
+const Card = ({ title, corner, children }: { title: string; corner?: React.ReactNode; children: React.ReactNode }) => (
+  <section className="rounded-xl border border-line bg-card p-[18px]">
+    <header className="mb-3 flex items-baseline justify-between text-[12px] text-ink-3">
+      <h2 className="font-normal">{title}</h2>
+      {corner}
+    </header>
+    {children}
+  </section>
+);
+
+function ApprovalBanner({ a }: { a: Approval }) {
+  const [step, setStep] = useState<"idle" | "review" | "confirm">("idle");
+  const money = a.amount ? `$${a.amount.toLocaleString("en-US")}` : "";
+  return (
+    <section className="rounded-xl border border-[#2c2142] bg-[#100c18] p-[18px]">
+      <div className="flex items-baseline justify-between text-[12px]">
+        <span className="text-accent-text">Needs approval</span>
+        <span className="text-ink-3">{formatAgo(Date.now() - new Date(a.created).getTime())}</span>
+      </div>
+      <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-[15px] font-medium">{a.title}</h3>
+          <p className="mt-0.5 text-[13px] text-ink-3">{step === "confirm" ? `Will do: ${a.action}` : a.details}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {step === "confirm" ? (
+            <>
+              <button type="button" onClick={() => setStep("idle")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Cancel</button>
+              <button type="button" onClick={() => approvals.decide(a.id, "approved")} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] hover:bg-white">{money ? `Confirm · ${money}` : "Confirm"}</button>
+            </>
+          ) : (
+            <>
+              <button type="button" aria-expanded={step === "review"} onClick={() => setStep(step === "review" ? "idle" : "review")} className="h-[30px] px-2 text-[13px] text-ink-2 transition-colors hover:text-ink">Review</button>
+              <button type="button" onClick={() => approvals.decide(a.id, "rejected")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Reject</button>
+              <button type="button" onClick={() => setStep("confirm")} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] hover:bg-white">Approve</button>
+            </>
+          )}
+        </div>
+      </div>
+      {step === "review" && a.review && (
+        <dl className="anim-pop mt-4 grid gap-3 border-t border-[#2c2142] pt-4 text-[13px] md:grid-cols-[110px_1fr]">
+          <dt className="text-ink-3">Recipients</dt><dd>{a.review.recipients.join(", ")}</dd>
+          <dt className="text-ink-3">Drafts</dt><dd>{a.review.drafts.join(" · ")}</dd>
+          <dt className="text-ink-3">Attachments</dt><dd>{a.review.attachments.join(" · ")}</dd>
+          <dt className="text-ink-3">Felix recommends</dt><dd>{a.review.recommendation}</dd>
+        </dl>
+      )}
+    </section>
+  );
+}
+
+function TaskRow({ t, active, onPick }: { t: Task; active: boolean; onPick: () => void }) {
+  const fill = t.step ? t.step.current / t.step.total : t.progress;
+  const right =
+    t.status === "running" ? (t.step ? `step ${t.step.current} of ${t.step.total}` : formatElapsed(t.elapsedSec ?? 0))
+    : t.status === "failed" ? null : t.status === "done" ? doneText(t) : t.status;
+  return (
+    <li className={`flex items-center gap-3 border-t border-line px-1 py-[11px] ${t.status === "done" || t.status === "failed" ? "text-ink-2" : ""}`}>
+      <span role="img" aria-label={t.status} className={`h-2 w-2 shrink-0 rounded-full ${DOT[t.status]}`} />
+      <button type="button" onClick={onPick} aria-pressed={active} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left">
+        <span className="min-w-0">
+          <span className={`block truncate text-[13.5px] ${active ? "text-ink" : ""}`}>{t.name}</span>
+          {t.status === "running" && fill !== undefined && (
+            <span className="mt-1.5 block h-[3px] w-[180px] max-w-full overflow-hidden rounded-full bg-track"><span className="block h-full rounded-full bg-plum-bar" style={{ width: `${fill * 100}%` }} /></span>
+          )}
+        </span>
+        <span className="rounded border border-line-strong px-1.5 font-mono text-[11px] leading-[18px] text-ink-2">{t.agent}</span>
+      </button>
+      <span className="shrink-0 text-[12.5px] text-ink-3 tabular">
+        {right}
+        {t.status === "failed" && <>failed · <button type="button" onClick={() => tasks.retry(t.id)} className="text-accent-text hover:underline">Retry</button></>}
+      </span>
+    </li>
+  );
+}
+
+function Scheduled() {
+  const { data } = useSource(() => schedules.list(), "schedules");
+  const [open, setOpen] = useState(false);
+  const [what, setWhat] = useState("");
+  const [freq, setFreq] = useState("Daily");
+  const [time, setTime] = useState("07:00");
+  const add = async () => {
+    if (!what.trim()) return;
+    const [h, m] = time.split(":").map(Number);
+    const d = new Date(); d.setHours(h, m);
+    await schedules.create({ name: what.trim(), task: what.trim(), when: `${freq} · ${formatClock(d)}` });
+    setWhat(""); setOpen(false);
+  };
+  const field = "h-8 rounded-lg border border-line-strong bg-input px-2.5 text-[13px] outline-none focus:border-accent-line/70";
+  return (
+    <Card title="Scheduled" corner={<button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="text-ink-2 transition-colors hover:text-ink">New</button>}>
+      {open && (
+        <form onSubmit={(e) => { e.preventDefault(); add(); }} className="anim-pop mb-3 flex flex-col gap-2 border-b border-line pb-3">
+          <input value={what} onChange={(e) => setWhat(e.target.value)} placeholder="What should Felix do?" aria-label="What" className={field} />
+          <div className="flex gap-2">
+            <select value={freq} onChange={(e) => setFreq(e.target.value)} aria-label="How often" className={`${field} flex-1`}>
+              {["Daily", "Weekdays", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((f) => <option key={f}>{f}</option>)}
+            </select>
+            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Time" className={field} />
+            <button type="submit" disabled={!what.trim()} className="h-8 rounded-lg bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] disabled:opacity-50">Add</button>
+          </div>
+        </form>
+      )}
+      <ul>
+        {data?.map((s) => (
+          <li key={s.id} className="flex items-baseline justify-between gap-3 border-t border-line py-[9px] text-[13.5px] first:border-t-0">
+            <span className="truncate">{s.name}</span>
+            <span className="shrink-0 text-ink-2 tabular">{s.when}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+export default function AgentPage() {
+  const { data: pending } = useSource(() => approvals.pending(), "approvals");
+  const { data: all, error } = useSource(() => tasks.list(), "tasks");
+  const { data: st } = useSource(() => stats.today(), "stats");
+  const [tab, setTab] = useState<"Running" | "Queued" | "History">("Running");
+  const [picked, setPicked] = useState<string | null>(null);
+
+  const list = all ?? [];
+  const shown = list.filter((t) =>
+    tab === "Queued" ? t.status === "queued"
+    : tab === "History" ? t.status === "done" || t.status === "failed"
+    : t.status !== "queued" && (!t.finishedAt || sameDay(t.finishedAt)));
+  const current = list.find((t) => t.id === (picked ?? shown[0]?.id)) ?? shown[0];
+  const { data: log } = useSource(() => (current ? activity.forTask(current.id) : Promise.resolve([])), "activity", current?.id);
+  const running = list.filter((t) => t.status === "running").length;
+  const queued = list.filter((t) => t.status === "queued").length;
+
+  return (
+    <div className="mx-auto w-full max-w-[1200px] flex-1 px-[18px] pb-8 pt-3 md:px-10">
+      <h1 className="text-[22px] font-semibold tracking-tight">Agent</h1>
+      <p className="mt-0.5 text-[14px] text-ink-2">{all ? `${running} running · ${pending?.length ?? 0} waiting on you` : " "}</p>
+      {error && <p className="mt-6 text-[13px] text-ink-3">Felix is not connected yet. Turn on Demo data in Settings to look around.</p>}
+
+      <div className="mt-5 grid gap-[17px] md:grid-cols-[minmax(0,1fr)_450px]">
+        <div className="flex min-w-0 flex-col gap-[17px]">
+          {pending?.map((a) => <ApprovalBanner key={a.id} a={a} />)}
+          <section className="rounded-xl border border-line bg-card p-[18px]">
+            <div role="tablist" className="mb-2 flex gap-1 text-[13px]">
+              {(["Running", "Queued", "History"] as const).map((t) => (
+                <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+                  className={`h-8 rounded-lg px-3 transition-colors ${tab === t ? "bg-hover text-ink" : "text-ink-3 hover:text-ink"}`}>
+                  {t}{t === "Queued" && queued > 0 ? ` ${queued}` : ""}
+                </button>
+              ))}
+            </div>
+            <ul>
+              {shown.map((t) => <TaskRow key={t.id} t={t} active={t.id === current?.id} onPick={() => setPicked(t.id)} />)}
+            </ul>
+            {all && shown.length === 0 && <p className="border-t border-line pt-3 text-[13px] text-ink-3">Nothing here.</p>}
+          </section>
+        </div>
+
+        <div className="flex flex-col gap-[17px]">
+          <Card title={`Activity · ${current?.topic ?? current?.name ?? ""}`}>
+            <ol className="flex flex-col gap-2.5">
+              {log?.map((e, i) => {
+                const newest = i === log.length - 1;
+                return (
+                  <li key={e.id} className="flex gap-4 text-[13px]">
+                    <time className={`shrink-0 font-mono text-[11.5px] leading-[20px] ${newest ? "text-accent-text" : "text-ink-4"}`}>
+                      {new Date(e.time).toLocaleTimeString("en-GB", { hour12: false })}
+                    </time>
+                    <span className={newest ? "text-ink" : "text-ink-2"}>{e.text}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          </Card>
+          <Scheduled />
+          <Card title="Today">
+            <div className="grid grid-cols-3 gap-2">
+              {st && ([[String(st.tasksDone), "Tasks done"], [String(st.approvals), "Approvals"], [`${Math.floor(st.minutesSaved / 60)}h ${st.minutesSaved % 60}m`, "Saved, est."]] as const).map(([v, l]) => (
+                <div key={l}>
+                  <div className="text-[22px] font-semibold tabular">{v}</div>
+                  <div className="text-[12px] text-ink-3">{l}</div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
 }

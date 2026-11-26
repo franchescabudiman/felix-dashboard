@@ -114,9 +114,9 @@ export function SubagentsCard() {
       {data?.length ? (
         <ul className="flex flex-col gap-[9px]">
           {data.map((s) => (
-            <li key={s.id} className="grid grid-cols-[8px_88px_1fr_auto] items-center gap-x-2.5 text-[12.5px] md:gap-x-3 md:text-[13px]">
+            <li key={s.id} className="grid grid-cols-[8px_76px_1fr_auto] items-center gap-x-2.5 text-[12.5px] md:grid-cols-[8px_88px_1fr_auto] md:gap-x-3 md:text-[13px]">
               <span role="img" aria-label={STATUS_LABEL[s.status]} className={`h-2 w-2 rounded-full ${DOT[s.status]}`} />
-              <span className="truncate font-mono text-[11.5px]">{s.name}</span>
+              <span className="truncate font-mono text-[11px] md:text-[11.5px]" title={s.name}>{s.name}</span>
               <span className="truncate text-ink-2">{s.task}</span>
               <span className="tabular text-[12px] text-ink-3">
                 {s.status === "done" || s.status === "failed" ? STATUS_LABEL[s.status] : formatElapsed((Date.now() - new Date(s.startedAt).getTime()) / 1000)}

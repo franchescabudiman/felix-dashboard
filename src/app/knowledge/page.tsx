@@ -1,5 +1,5 @@
-import { EmptyState } from "@/components/Placeholder";
+import { KnowledgePage } from "@/components/knowledge/KnowledgePage";
 
 export default function Knowledge() {
-  return <EmptyState title="Knowledge" line="The memory graph arrives in the next phase." />;
+  return <KnowledgePage />;
 }

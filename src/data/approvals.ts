@@ -20,6 +20,12 @@ const mockItems: Approval[] = [
     created: new Date(Date.now() - 2 * 60_000).toISOString(),
     status: "pending",
     action: "Send 12 invoice emails with PDFs to Swify clients. Total $3,480.",
+    review: {
+      recipients: ["12 Swify clients (billing emails)"],
+      drafts: ["December invoice email, one per client", "Reminder line on the 15th due date"],
+      attachments: ["12 invoice PDFs, one per client"],
+      recommendation: "Approve. Totals match bookings.csv (38 rows) and the Swify rates. Reviewer found nothing wrong.",
+    },
   },
 ];
 
@@ -40,4 +46,4 @@ const real: ApprovalsSource = {
   decide: notWired("approvals.decide"),
 };
 
-export const approvals = makeSource<ApprovalsSource>({ mock, real });
+export const approvals = makeSource<ApprovalsSource>("approvals", { mock, real });

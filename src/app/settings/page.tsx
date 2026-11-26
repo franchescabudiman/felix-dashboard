@@ -1,31 +1,75 @@
 "use client";
-import { Placeholder } from "@/components/Placeholder";
-import { updateSettings, useSettings } from "@/lib/settings";
+import { useEffect, useState } from "react";
+import { Row } from "@/components/shell/UsageRing";
+import { Section, Select, SettingRow, Toggle } from "@/components/ui";
+import { usage, useSource } from "@/data";
+import { PANELS, updateSettings, useDemoActive, useSettings, type Panel } from "@/lib/settings";
+
+const Dot = ({ ok }: { ok: boolean }) => (
+  <span className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-2">
+    <span className={`h-2 w-2 rounded-full ${ok ? "bg-st-ok" : "bg-st-fail"}`} aria-hidden />
+    {ok ? "Healthy" : "Needs attention"}
+  </span>
+);
 
 export default function Settings() {
-  const { demoData } = useSettings();
+  const s = useSettings();
+  const demo = useDemoActive();
+  const { data: u } = useSource(() => usage.current(), "usage");
+  const [folderOk, setFolderOk] = useState<boolean | null>(null);
+  useEffect(() => { fetch("/api/knowledge/graph").then((r) => setFolderOk(r.ok)).catch(() => setFolderOk(false)); }, []);
+  const setLive = (p: Panel, on: boolean) => updateSettings({ live: on ? [...s.live, p] : s.live.filter((x) => x !== p) });
+
   return (
-    <Placeholder title="Settings" line="The full settings arrive in the next phase.">
-      <section className="mt-8 max-w-[520px] rounded-xl border border-line bg-card p-5">
-        <h2 className="text-[12px] text-ink-3">App</h2>
-        <label className="mt-3 flex cursor-pointer items-center justify-between gap-4 text-[14px]">
-          <span>
-            Demo data
-            <span className="mt-0.5 block text-[12px] text-ink-3">Shows example data in every panel. Turn off to read real sources.</span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={demoData}
-            onChange={(e) => updateSettings({ demoData: e.target.checked })}
-            className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-track transition-colors checked:bg-accent-line [&::-webkit-slider-thumb]:hidden relative before:absolute before:left-0.5 before:top-0.5 before:h-4 before:w-4 before:rounded-full before:bg-ink before:transition-transform checked:before:translate-x-4"
-          />
-        </label>
-      </section>
-      <section id="usage" className="mt-4 max-w-[520px] rounded-xl border border-line bg-card p-5">
-        <h2 className="text-[12px] text-ink-3">Usage</h2>
-        <p className="mt-2 text-[13px] text-ink-2">The full usage breakdown arrives in the next phase.</p>
-      </section>
-    </Placeholder>
+    <div className="mx-auto w-full max-w-[720px] flex-1 px-[18px] pb-8 pt-4 md:px-10">
+      <div className="flex items-baseline justify-between">
+        <h1 className="text-[22px] font-semibold tracking-tight">Settings</h1>
+        {demo && <span className="text-[11px] text-ink-3">Demo data</span>}
+      </div>
+
+      <div className="mt-6 flex flex-col gap-4">
+        <Section title="Voice">
+          <SettingRow label="Voice"><Toggle label="Voice" on={s.voiceOn} onChange={(v) => updateSettings({ voiceOn: v })} /></SettingRow>
+          <SettingRow label="Wake word" hint="Say “Hey Felix”. Works while the app is open."><Toggle label="Wake word" on={s.wakeWord} onChange={(v) => updateSettings({ wakeWord: v })} /></SettingRow>
+          <SettingRow label="Push-to-talk key"><Select label="Push-to-talk key" value={s.pushToTalk} options={["Right Option", "Fn", "F5"]} onChange={(v) => updateSettings({ pushToTalk: v })} /></SettingRow>
+          <SettingRow label="Voice for spoken replies"><Select label="Voice" value={s.voice} options={["System default", "Samantha", "Daniel", "Piper"]} onChange={(v) => updateSettings({ voice: v })} /></SettingRow>
+        </Section>
+
+        <Section title="Model">
+          <SettingRow label="Felix runs on" hint="Applies when Felix is connected."><Select label="Model" value={s.model} options={["Opus", "Sonnet", "Haiku"]} onChange={(v) => updateSettings({ model: v })} /></SettingRow>
+        </Section>
+
+        <Section title="Connected sources">
+          <SettingRow label="Felix folder" hint="~/felix (set with FELIX_DIR)">{folderOk === null ? null : <Dot ok={folderOk} />}</SettingRow>
+          <SettingRow label="Calendar link" hint="Private link, set up in a later phase"><Dot ok={false} /></SettingRow>
+          <SettingRow label="Tailscale" hint="Phone access, set up in a later phase"><Dot ok={false} /></SettingRow>
+          {PANELS.map((p) => (
+            <SettingRow key={p} label={p.charAt(0).toUpperCase() + p.slice(1)} hint={s.live.includes(p) ? "Reading real data" : "Showing demo data"}>
+              <Toggle label={`${p} live`} on={s.live.includes(p)} onChange={(v) => setLive(p, v)} />
+            </SettingRow>
+          ))}
+        </Section>
+
+        <Section id="usage" title="Usage">
+          {u ? (
+            <div className="flex flex-col gap-5 pb-4 pt-2">
+              <Row limit={u.fiveHour} color="var(--color-blue-bar)" estimated={u.estimated} />
+              <Row limit={u.weekly} color="var(--color-plum-bar)" estimated={u.estimated} />
+              <p className="text-[12px] text-ink-3">Plan {u.plan}. Read from Claude Code, never by asking the model.</p>
+            </div>
+          ) : (
+            <p className="pb-4 pt-2 text-[13px] text-ink-3">Usage is not connected yet.</p>
+          )}
+        </Section>
+
+        <Section title="App">
+          <SettingRow label="Launch at login" hint="Mac app only"><Toggle label="Launch at login" on={false} onChange={() => {}} disabled /></SettingRow>
+          <SettingRow label="Menu-bar icon" hint="Mac app only"><Toggle label="Menu-bar icon" on={false} onChange={() => {}} disabled /></SettingRow>
+          <SettingRow label="Ambient mode" hint="Full-screen orb. Shortcut comes with the Mac app."><Toggle label="Ambient mode" on={s.ambient} onChange={(v) => updateSettings({ ambient: v })} /></SettingRow>
+          <SettingRow label="Theme"><span className="text-[13px] text-ink-2">Dark</span></SettingRow>
+          <SettingRow label="Demo data" hint="Shows example data in every panel."><Toggle label="Demo data" on={demo} onChange={(v) => updateSettings({ live: v ? [] : [...PANELS] })} /></SettingRow>
+        </Section>
+      </div>
+    </div>
   );
 }

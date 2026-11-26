@@ -137,6 +137,16 @@ export function Home() {
     }, 3200);
   };
 
+  const newConversation = () => {
+    abort.current?.abort();
+    convoId.current = `c${Date.now()}`;
+    setMessages([]);
+    setStreaming(false);
+    setOrbState("idle");
+    setView("chat");
+    input.current?.focus();
+  };
+
   const pick = (c: Conversation) => {
     convoId.current = c.id;
     setMessages(c.messages.map((m) => ({ ...m })));
@@ -162,7 +172,7 @@ export function Home() {
           <Orb state={shown} levelRef={level} className="absolute inset-0" />
         </div>
         <div ref={panelWrap} className="pointer-events-none absolute inset-x-[18px] bottom-2 top-0 md:inset-x-0 md:bottom-3">
-          <ConversationPanel open={open} view={view} messages={messages} streaming={streaming} onView={setView} onClose={() => setOpen(false)} onPick={pick} />
+          <ConversationPanel open={open} view={view} messages={messages} streaming={streaming} onView={setView} onClose={() => setOpen(false)} onNew={newConversation} onPick={pick} />
         </div>
       </div>
 

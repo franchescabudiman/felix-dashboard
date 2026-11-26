@@ -26,7 +26,7 @@ function Ring({ percent }: { percent: number }) {
   );
 }
 
-function Row({ limit, color, estimated }: { limit: UsageLimit; color: string; estimated: boolean }) {
+export function Row({ limit, color, estimated }: { limit: UsageLimit; color: string; estimated: boolean }) {
   return (
     <div>
       <div className="flex items-baseline justify-between text-[13px] leading-[18px]">

@@ -1,24 +1,38 @@
 "use client";
 import { useSyncExternalStore } from "react";
 
+/** Every data panel. A panel listed in `live` reads its `real` source; the rest read `mock`. */
+export const PANELS = [
+  "calendar", "approvals", "subagents", "tasks", "activity", "schedules", "knowledge", "usage", "stats", "conversations",
+] as const;
+export type Panel = (typeof PANELS)[number];
+
 /**
- * App settings. Phase 1 keeps them in localStorage; Phase 3 moves them behind the
- * local Felix server (FELIX_DIR is read there, never copied).
+ * App settings. Phase 2 keeps them in localStorage; Phase 3 moves them behind the
+ * local Felix server (FELIX_DIR is read there, never copied). Nothing secret goes here.
  */
 export interface Settings {
-  /** Demo data on = every panel reads its `mock` source; off = its `real` source. */
-  demoData: boolean;
-  /** Where Felix lives. Used by the local server in Phase 3. */
-  felixDir: string;
+  live: Panel[];
+  voiceOn: boolean;
+  wakeWord: boolean;
+  pushToTalk: string;
+  voice: string;
+  model: string;
+  ambient: boolean;
 }
 
 const DEFAULTS: Settings = {
-  // NEXT_PUBLIC_FELIX_DATA=real starts with real sources (used when the server is wired).
-  demoData: process.env.NEXT_PUBLIC_FELIX_DATA !== "real",
-  felixDir: process.env.NEXT_PUBLIC_FELIX_DIR ?? "~/felix",
+  // Knowledge reads Felix's real graph already; the other panels are wired in Phase 3.
+  live: process.env.NEXT_PUBLIC_FELIX_DATA === "real" ? [...PANELS] : ["knowledge"],
+  voiceOn: true,
+  wakeWord: true,
+  pushToTalk: "Right Option",
+  voice: "System default",
+  model: "Opus",
+  ambient: false,
 };
 
-const KEY = "felix.settings.v1";
+const KEY = "felix.settings.v2";
 const listeners = new Set<() => void>();
 let current: Settings = DEFAULTS;
 let loaded = false;
@@ -60,5 +74,6 @@ export function useSettings(): Settings {
 }
 
 export type DataMode = "mock" | "real";
-export const getDataMode = (): DataMode => (getSettings().demoData ? "mock" : "real");
-export const subscribeSettings = subscribe;
+export const getDataMode = (panel: Panel): DataMode => (getSettings().live.includes(panel) ? "real" : "mock");
+/** True while any panel still shows demo data. */
+export const useDemoActive = () => useSettings().live.length < PANELS.length;

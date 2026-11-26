@@ -14,8 +14,8 @@ export interface SourceState<T> {
  * Reads a panel's data. Refetches when the Demo data setting flips or the topic changes.
  * The UI only ever reads plain data; it never calls the model.
  */
-export function useSource<T>(fn: () => Promise<T>, topic: Topic): SourceState<T> {
-  const { demoData } = useSettings();
+export function useSource<T>(fn: () => Promise<T>, topic: Topic, key = ""): SourceState<T> {
+  const live = useSettings().live.includes(topic);
   const v = useSyncExternalStore(subscribeBus, () => version(topic), () => 0);
   const fnRef = useRef(fn);
   fnRef.current = fn;
@@ -30,7 +30,7 @@ export function useSource<T>(fn: () => Promise<T>, topic: Topic): SourceState<T>
     return () => {
       live = false;
     };
-  }, [demoData, v]);
+  }, [live, v, key]);
 
   return state;
 }

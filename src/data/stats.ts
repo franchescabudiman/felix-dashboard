@@ -14,4 +14,4 @@ const mock: StatsSource = {
 // Phase 3: computed from the event log and daily logs.
 const real: StatsSource = { today: notWired("stats.today") };
 
-export const stats = makeSource<StatsSource>({ mock, real });
+export const stats = makeSource<StatsSource>("stats", { mock, real });

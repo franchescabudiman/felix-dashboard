@@ -8,16 +8,24 @@ export interface TasksSource {
   retry(id: string): Promise<void>;
 }
 
+// Agents are Felix's real team (see felix/CLAUDE.md): researcher, analyst, writer, ops, builder, reviewer, grok-runner, swify-manager.
+const day = (d: number, h: number, m: number) => {
+  const x = todayAt(h, m);
+  x.setDate(x.getDate() - d);
+  return x.toISOString();
+};
 const mockTasks = (): Task[] => [
-  { id: "t1", name: "Draft Swify December invoices", agent: "bookkeeper", status: "running", step: { current: 4, total: 6 }, elapsedSec: 540 },
-  { id: "t2", name: "Compare AI chip roadmaps", agent: "researcher", status: "running", step: { current: 2, total: 5 }, elapsedSec: 240 },
-  { id: "t3", name: "Fix booking form validation", agent: "coder", status: "running", step: { current: 3, total: 4 }, elapsedSec: 720 },
-  { id: "t4", name: "Reply to 2 client emails", agent: "inbox-triage", status: "waiting" },
-  { id: "t5", name: "Log YUMA hours to sheet", agent: "bookkeeper", status: "done", finishedAt: todayAt(14, 58).toISOString() },
-  { id: "t6", name: "Book dinner for Saturday, 7:30 PM", agent: "concierge", status: "done", finishedAt: todayAt(13, 40).toISOString() },
-  { id: "t7", name: "Scrape supplier prices", agent: "researcher", status: "failed" },
-  { id: "t8", name: "Summarise weekly inbox", agent: "inbox-triage", status: "queued" },
-  { id: "t9", name: "Refresh Swify analytics", agent: "analyst", status: "queued" },
+  { id: "t1", name: "Draft Swify December invoices", agent: "swify-manager", status: "running", step: { current: 4, total: 6 }, topic: "invoices", elapsedSec: 540 },
+  { id: "t2", name: "Compare AI chip roadmaps", agent: "researcher", status: "running", progress: 0.4, elapsedSec: 240 },
+  { id: "t3", name: "Fix booking form validation", agent: "builder", status: "running", progress: 0.75, elapsedSec: 720 },
+  { id: "t4", name: "Reply to 2 client emails", agent: "writer", status: "waiting" },
+  { id: "t5", name: "Log YUMA hours to sheet", agent: "ops", status: "done", finishedAt: day(0, 14, 58) },
+  { id: "t6", name: "Book dinner for Saturday, 7:30 PM", agent: "ops", status: "done", finishedAt: day(0, 13, 40) },
+  { id: "t7", name: "Scrape supplier prices", agent: "researcher", status: "failed", finishedAt: day(0, 12, 5) },
+  { id: "t8", name: "Review December invoice drafts", agent: "reviewer", status: "queued" },
+  { id: "t9", name: "Reformat meeting notes", agent: "grok-runner", status: "queued" },
+  { id: "t10", name: "Weekly P&L summary", agent: "analyst", status: "done", finishedAt: day(1, 9, 12) },
+  { id: "t11", name: "Tidy memory notes", agent: "ops", status: "done", finishedAt: day(2, 23, 4) },
 ];
 
 let live = mockTasks();
@@ -34,4 +42,4 @@ const mock: TasksSource = {
 
 const real: TasksSource = { list: notWired("tasks.list"), retry: notWired("tasks.retry") };
 
-export const tasks = makeSource<TasksSource>({ mock, real });
+export const tasks = makeSource<TasksSource>("tasks", { mock, real });

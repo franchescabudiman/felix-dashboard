@@ -21,4 +21,4 @@ const mock: CalendarSource = {
 // Phase 3: private read-only iCal link, parsed by the local server.
 const real: CalendarSource = { upNext: notWired("calendar.upNext") };
 
-export const calendar = makeSource<CalendarSource>({ mock, real });
+export const calendar = makeSource<CalendarSource>("calendar", { mock, real });

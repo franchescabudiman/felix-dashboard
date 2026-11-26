@@ -26,6 +26,8 @@ export interface Approval {
   /** What exactly will happen when approved (shown before confirm). */
   action: string;
   detailsPath?: string;
+  /** What the Review view shows. */
+  review?: { recipients: string[]; drafts: string[]; attachments: string[]; recommendation: string };
 }
 
 export type SubagentStatus = "running" | "waiting" | "done" | "failed";
@@ -47,6 +49,10 @@ export interface Task {
   agent: string;
   status: TaskStatus;
   step?: { current: number; total: number };
+  /** 0..1 bar fill when there is no step count. */
+  progress?: number;
+  /** Short subject shown in the Activity title. */
+  topic?: string;
   elapsedSec?: number;
   /** ISO string for done/failed. */
   finishedAt?: string;
@@ -69,36 +75,40 @@ export interface Schedule {
 }
 export type NewSchedule = Omit<Schedule, "id">;
 
-export type NodeKind = "me" | "person" | "project" | "memory" | "file" | "idea";
+export const CATEGORIES = ["People", "Projects & businesses", "Memory", "Files & sources", "Ideas & research"] as const;
+export type Category = (typeof CATEGORIES)[number];
+
 export interface KnowledgeNode {
   id: string;
+  /** Short name drawn on the graph. */
   label: string;
-  kind: NodeKind;
-  /** Optional starting position for the layout (mock only). */
-  x?: number;
-  y?: number;
-}
-export interface KnowledgeEdge {
-  from: string;
-  to: string;
+  /** Full note title. */
+  title: string;
+  /** Note type from the frontmatter, e.g. "decision". */
+  kind: string;
+  category: Category;
+  /** Project the note belongs to, in the KG's own naming. */
+  group?: string;
+  summary: string;
+  /** Markdown file inside the Felix folder. Missing for mock notes. */
+  path?: string;
+  /** ISO date or datetime. */
+  updated?: string;
+  isMe?: boolean;
+  isProject?: boolean;
 }
 export interface KnowledgeGraph {
   noteCount: number;
   connectionCount: number;
   nodes: KnowledgeNode[];
-  edges: KnowledgeEdge[];
+  edges: [string, string][];
+  /** Project colours, as the felix-kg viewer shows them. */
+  groups: { label: string; color: string }[];
 }
-export interface KnowledgeNote {
-  id: string;
-  name: string;
-  typeLabel: string;
-  summary: string;
-  connections: number;
-  files: string[];
-  people: string[];
-  /** ISO string. */
-  updated: string;
-  path?: string;
+export interface NoteView {
+  markdown: string;
+  /** Absolute path, for the Obsidian link on a Mac. */
+  absPath?: string;
 }
 
 export interface UsageLimit {

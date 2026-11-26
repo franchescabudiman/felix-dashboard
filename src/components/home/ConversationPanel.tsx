@@ -1,5 +1,5 @@
 "use client";
-import { ChevronDown, ChevronLeft, Clock } from "lucide-react";
+import { ChevronDown, ChevronLeft, Clock, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { conversations, useSource } from "@/data";
 import type { Conversation } from "@/data";
@@ -18,10 +18,11 @@ interface Props {
   streaming: boolean;
   onView: (v: "chat" | "history") => void;
   onClose: () => void;
+  onNew: () => void;
   onPick: (c: Conversation) => void;
 }
 
-export function ConversationPanel({ open, view, messages, streaming, onView, onClose, onPick }: Props) {
+export function ConversationPanel({ open, view, messages, streaming, onView, onClose, onNew, onPick }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const { data: past, error } = useSource(() => conversations.history(), "conversations");
 
@@ -52,6 +53,9 @@ export function ConversationPanel({ open, view, messages, streaming, onView, onC
           <span className="font-mono text-[11.5px] text-ink-3">{streaming ? "felix · replying" : "felix"}</span>
         )}
         <div className="flex items-center gap-1">
+          <button type="button" onClick={onNew} className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+            <Plus width={13} height={13} aria-hidden /> New
+          </button>
           {view === "chat" && (
             <button type="button" onClick={() => onView("history")} className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
               <Clock width={13} height={13} aria-hidden /> History
@@ -65,6 +69,7 @@ export function ConversationPanel({ open, view, messages, streaming, onView, onC
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
         {view === "chat" ? (
+          messages.length === 0 ? <p className="text-[13px] text-ink-3">New conversation. Ask below.</p> :
           <ol className="flex flex-col gap-3 text-[14px] leading-relaxed">
             {messages.map((m, i) => (
               <li key={i} className={m.role === "user" ? "text-ink-3" : m.error ? "text-st-fail" : "text-ink"}>

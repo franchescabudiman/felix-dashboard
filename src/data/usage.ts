@@ -30,4 +30,4 @@ const mock: UsageSource = {
 // Phase 3: local Claude Code usage info (no model calls); "est." when not exact.
 const real: UsageSource = { current: notWired("usage.current") };
 
-export const usage = makeSource<UsageSource>({ mock, real });
+export const usage = makeSource<UsageSource>("usage", { mock, real });
