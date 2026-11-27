@@ -13,7 +13,7 @@ import { AUD, EMAIL, ROUTINE_TOKEN, TOKEN, startFakeCloud } from "./fixtures/fak
 import { FIXTURES } from "./helpers.ts";
 
 // Every call goes to a local fake of GitHub, the routine endpoint and Cloudflare Access. Nothing real is touched.
-const SITE = "https://felix-dashboard.pages.dev";
+const SITE = "https://felix-agent.pages.dev";
 const ID = "B-20261126-dec-invoices";
 const S = "S-20261125-fixture-accounts";
 const BLOCKERS = "memory/blockers.md";

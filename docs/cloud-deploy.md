@@ -2,7 +2,7 @@
 
 The dashboard now runs in two places:
 
-- **Cloud** (the default). A private website at `https://felix-dashboard.pages.dev`, locked to your email with
+- **Cloud** (the default). A private website at `https://felix-agent.pages.dev`, locked to your email with
   Cloudflare Access. It works with your Mac off, and you can install it on your phone as an app. It reads Felix's
   files from the private GitHub repo `franchescabudiman/felix`, which cloud Felix updates after every reply.
 - **This Mac.** The local server from Phase 3 (`npm start`, then `http://localhost:3000`). It reads `~/felix` and can
@@ -24,7 +24,7 @@ in its step.
 | # | What | Where it is saved |
 |---|---|---|
 | 1 | Cloudflare Access app for the dashboard (email lock) | Cloudflare Zero Trust |
-| 2 | The dashboard's plain settings (team address, AUD tag, your email) | Cloudflare Pages → felix-dashboard → Settings → Variables and Secrets, type **Text** |
+| 2 | The dashboard's plain settings (team address, AUD tag, your email) | Cloudflare Pages → felix-agent → Settings → Variables and Secrets, type **Text** |
 | 3 | A GitHub token that can read and write **only** the felix repo's contents | same form, type **Secret**, name `GITHUB_TOKEN` |
 | 4 | Your calendar's private iCal link (optional) | same form, type **Secret**, name `ICAL_URL` |
 | 5 | Felix's routine and its API token (for answers in the dashboard; optional) | same form: `ROUTINE_ID` (Text) and `ROUTINE_FIRE_TOKEN` (Secret) |
@@ -35,7 +35,7 @@ steps 2 to 5, so step 0 comes first.
 ### Step 0. First deploy (Felix does this after your OK)
 
 Felix runs `bash scripts/deploy-cloud.sh` from the felix cloud environment. It builds the site and creates the free
-Pages project `felix-dashboard`. Until step 1 is done, the site answers every visit with "Cloudflare Access is not set
+Pages project `felix-agent`. Until step 1 is done, the site answers every visit with "Cloudflare Access is not set
 up for this dashboard", so nothing is exposed in between.
 
 ### Step 1. Lock it to your email (Cloudflare Access)
@@ -46,7 +46,7 @@ The same kind of lock as the knowledge graph site (felix-kg.pages.dev).
 2. Go to **Access → Applications → Add an application → Self-hosted**.
 3. Application name: `F.E.L.I.X.`. Session duration: **1 month** (so the phone app does not ask you to sign in
    every day).
-4. Application domain: `felix-dashboard.pages.dev`. Add a second domain: `*.felix-dashboard.pages.dev` (preview links).
+4. Application domain: `felix-agent.pages.dev`. Add a second domain: `*.felix-agent.pages.dev` (preview links).
 5. Policy: name `Only me`, action **Allow**, rule **Emails** = your email address.
 6. Login method: **One-time PIN** (a code by email, like felix-kg).
 7. Save. Open the app again and copy its **Application Audience (AUD) Tag**. You need it in step 2.
@@ -55,7 +55,7 @@ The same kind of lock as the knowledge graph site (felix-kg.pages.dev).
 
 ### Step 2. The dashboard's plain settings
 
-In the Cloudflare dashboard: **Workers & Pages → felix-dashboard → Settings → Variables and Secrets → Add**
+In the Cloudflare dashboard: **Workers & Pages → felix-agent → Settings → Variables and Secrets → Add**
 (environment: Production). Add these three as type **Text**. All three are required:
 
 | Name | Value |
@@ -117,7 +117,7 @@ from the repo so Felix keeps the thread.
 ### Step 6. Redeploy and check
 
 After adding variables, Felix runs `bash scripts/deploy-cloud.sh` again (Cloudflare applies new variables only to new
-deploys). Then open `https://felix-dashboard.pages.dev`, sign in with the emailed code, and check Settings →
+deploys). Then open `https://felix-agent.pages.dev`, sign in with the emailed code, and check Settings →
 Connected sources: each line says "Healthy" or what is missing.
 
 ### Install it on your phone
