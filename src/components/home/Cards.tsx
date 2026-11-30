@@ -46,6 +46,32 @@ export function UpNextCard() {
   );
 }
 
+/** What a decision will do, shown on the confirm tap. With options it names the chosen one and what Felix is told. */
+export function willDo(a: Approval, choice?: string) {
+  const o = choice && a.options?.find((x) => x.key === choice);
+  if (!o) return a.action;
+  const money = a.amount ? ` Amount: $${a.amount.toLocaleString("en-US")}.` : "";
+  const tags = [a.origin === "swify" && "Swify", `choice ${o.key}`].filter(Boolean).join(", ");
+  return `Option ${o.key} · ${o.label.replace(/[.!?]*$/, ".")}${money} Tells Felix "Approved ${a.id} (${tags})".`;
+}
+
+/** One button per option ("A · Research another route"); Felix's recommended one is marked. */
+export function OptionList({ a, onPick, disabled }: { a: Approval; onPick: (key: string) => void; disabled?: boolean }) {
+  return (
+    <ul className="flex flex-col gap-2" aria-label="Options">
+      {a.options!.map((o) => (
+        <li key={o.key}>
+          <button type="button" disabled={disabled} onClick={() => onPick(o.key)}
+            className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-[13px] transition-colors hover:bg-hover disabled:opacity-60 ${a.recommended === o.key ? "border-accent-line/60" : "border-line-strong"}`}>
+            <span className="min-w-0">{o.key} · {o.label}</span>
+            {a.recommended === o.key && <span className="shrink-0 text-[11.5px] text-accent-text">Recommended</span>}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Cloud: what is true about a decision saved in Felix's repo, and no more. */
 export const SavedText = ({ a }: { a: Approval }) => {
   const word = a.saved?.decision === "approved" ? "Approved" : "Rejected";
@@ -55,6 +81,7 @@ export const SavedText = ({ a }: { a: Approval }) => {
 export function ApprovalCard() {
   const { data, error } = useSource(() => approvals.pending(), "approvals");
   const [confirming, setConfirming] = useState(false);
+  const [choice, setChoice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ id: string; title: string; text: string } | null>(null);
   // Cloud decisions stay listed as "saved" until Felix picks them up; items that still need her come first.
@@ -64,7 +91,7 @@ export function ApprovalCard() {
   const decide = async (a: Approval, decision: "approved" | "rejected", resend = false) => {
     setBusy(true);
     try {
-      setNote({ id: a.id, title: a.title, text: await approvals.decide(a.id, decision, resend) });
+      setNote({ id: a.id, title: a.title, text: await approvals.decide(a.id, decision, resend, decision === "approved" && !resend ? choice : undefined) });
     } catch (e) {
       setNote({ id: a.id, title: a.title, text: (e as Error).message });
     } finally {
@@ -81,7 +108,7 @@ export function ApprovalCard() {
       {top ? (
         confirming ? (
           <div role="group" aria-label="Confirm approval">
-            <p className="text-[14px] leading-snug">{top.action}</p>
+            <p className="text-[14px] leading-snug">{willDo(top, choice)}</p>
             <div className="mt-3.5 flex gap-2">
               <button type="button" onClick={() => decide(top, "approved")} disabled={busy} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white disabled:opacity-60">
                 {top.amount ? `Confirm · $${top.amount.toLocaleString("en-US")}` : "Confirm"}
@@ -100,7 +127,7 @@ export function ApprovalCard() {
             {top.saved && <p role="status" className="mt-1 text-[12.5px] text-accent-text"><SavedText a={top} /></p>}
             {noteText && <p role="status" className="mt-1 text-[12.5px] text-accent-text">{noteText}</p>}
             <div className="mt-3 flex gap-2">
-              {top.unsent ? (
+              {!top.unsent && !top.sending && !top.saved && top.options?.length ? null : top.unsent ? (
                 <button type="button" disabled={busy} onClick={() => decide(top, top.unsent!.decision, true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white disabled:opacity-60">
                   Tell Felix again
                 </button>
@@ -113,6 +140,11 @@ export function ApprovalCard() {
                 Review
               </Link>
             </div>
+            {!top.unsent && !top.sending && !top.saved && !!top.options?.length && (
+              <div className="mt-3">
+                <OptionList a={top} disabled={busy} onPick={(k) => { setChoice(k); setConfirming(true); }} />
+              </div>
+            )}
           </>
         )
       ) : data ? (

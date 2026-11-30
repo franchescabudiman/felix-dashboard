@@ -9,7 +9,7 @@ const ID = "B-20261126-dec-invoices";
 
 test("parses the real Felix and Swify blockers files (read-only)", { skip: !fs.existsSync(path.join(REAL_FELIX, "memory/blockers.md")) }, () => {
   const felix = parseBlocks(fs.readFileSync(path.join(REAL_FELIX, "memory/blockers.md"), "utf8"));
-  assert.ok(felix.length >= 1);
+  // Felix's file may have no open approvals at times; every block present must still parse.
   for (const b of felix) assert.match(b.fields.id, /^B-\d{8}-/);
   const swifyFile = path.join(REAL_FELIX, "swify/memory/blockers.md");
   if (fs.existsSync(swifyFile)) {
@@ -325,4 +325,39 @@ test("readBody: 64 KB cap by Content-Length and while streaming", async () => {
   const stream = new ReadableStream({ start(c) { for (let i = 0; i < 10; i++) c.enqueue(new TextEncoder().encode(big.slice(0, 10_000))); c.close(); } });
   await assert.rejects(readBody(post(stream)), (e: any) => e.status === 413);
   await assert.rejects(readBody(post("[1]")), (e: any) => e.status === 400);
+});
+
+test("options: parsed with the recommended pick; a choice line is added or replaced inside that block only", async () => {
+  const { checkChoice, decisionText } = await import("../src/server/parse.ts");
+  const block = (extra = "", eol = "\n") => ["```approval", "id: B-opt", "options:", "  - A: Research another route", "  - B: 'Park it'", "recommended: A", extra, "status: pending", "```"].filter((l) => l !== "").join(eol) + eol;
+  const text = "# Blockers\n" + block() + "\n```approval\nid: B-other\nchoice: Z\nstatus: pending\n```\n";
+  const [b] = parseBlocks(text);
+  assert.deepEqual(b.options, [{ key: "A", label: "Research another route" }, { key: "B", label: "Park it" }]);
+  assert.equal(b.fields.recommended, "A");
+  assert.equal(setStatus(text, "B-opt", "approved", "B"), text.replace("status: pending\n```\n\n", "status: approved\nchoice: B\n```\n\n"));
+  const again = "# Blockers\n" + block("choice: A  # old") + "\n";
+  assert.equal(setStatus(again, "B-opt", "approved", "B"), again.replace("choice: A  # old", "choice: B").replace("status: pending", "status: approved"));
+  const crlf = block("", "\r\n");
+  assert.equal(setStatus(crlf, "B-opt", "approved", "A"), crlf.replace("status: pending\r\n", "status: approved\r\nchoice: A\r\n"));
+  assert.throws(() => setStatus(text, "B-opt", "approved"), (e: any) => e.status === 400);
+  assert.throws(() => setStatus(text, "B-opt", "rejected", "A"), (e: any) => e.status === 400);
+  assert.equal(setStatus(text, "B-opt", "rejected"), text.replace("status: pending\n```\n\n", "status: rejected\n```\n\n"));
+  assert.throws(() => checkChoice([], "approved", "A"), (e: any) => e.status === 400);
+  assert.equal(decisionText("S-1", "approved", "swify", "A"), "Approved S-1 (Swify, choice A)");
+  assert.equal(decisionText("B-1", "rejected", "felix"), "Rejected B-1");
+});
+
+test("Mac: an approval with options writes status + choice and tells Felix the choice; no pick, nothing written", async () => {
+  const f = tempFelix();
+  const file = path.join(f, "memory/blockers.md");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8") + "\n```approval\nid: B-opt\ntitle: Pick\ncreated: 2026-11-27\noptions:\n  - A: One\n  - B: Two\nrecommended: B\nstatus: pending\n```\n");
+  const before = fs.readFileSync(file, "latin1");
+  const sent: string[] = [];
+  await assert.rejects(decide("B-opt", "approved", fakeClaim(sent)), (e: any) => e.status === 400);
+  assert.deepEqual(sent, []);
+  assert.equal(fs.readFileSync(file, "latin1"), before);
+  await told("B-opt", "approved", fakeClaim(sent), false, "B");
+  assert.deepEqual(sent, ["Approved B-opt (choice B)"]);
+  assert.equal(fs.readFileSync(file, "latin1"), setStatus(before, "B-opt", "approved", "B"));
+  assert.equal(records(f)["B-opt"].choice, "B");
 });

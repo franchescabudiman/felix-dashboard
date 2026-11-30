@@ -42,7 +42,9 @@ function scalar(raw: string): string {
   return v.replace(/\s+#.*$/, "").trim();
 }
 
-export interface Block { fields: Record<string, string>; start: number; end: number }
+/** One answer an approval offers, from its `options:` list (e.g. "  - A: Research another route"). */
+export interface Option { key: string; label: string }
+export interface Block { fields: Record<string, string>; options: Option[]; start: number; end: number }
 
 /** Every closed ```approval block (or ```manual, see toManual), with its line range. Keys keep their first value. */
 export function parseBlocks(text: string, fence: "approval" | "manual" | "turn" = "approval"): Block[] {
@@ -52,37 +54,74 @@ export function parseBlocks(text: string, fence: "approval" | "manual" | "turn" 
   for (let i = 0; i < lines.length; i++) {
     if (!OPEN.test(lines[i])) continue;
     const fields: Record<string, string> = {};
+    const options: Option[] = [];
+    let key = "";
     let j = i + 1;
     for (; j < lines.length && !CLOSE.test(lines[j]); j++) {
-      const m = lines[j].replace(/\r$/, "").match(/^\s*([a-z_]+):(.*)$/);
-      if (m && !(m[1] in fields)) fields[m[1]] = scalar(m[2]);
+      const line = lines[j].replace(/\r$/, "");
+      const opt = key === "options" && line.match(/^\s*-\s*([A-Za-z0-9]{1,3})\s*:\s*(.*)$/);
+      if (opt) {
+        if (!options.some((o) => o.key === opt[1])) options.push({ key: opt[1], label: scalar(opt[2]) || opt[1] });
+        continue;
+      }
+      const m = line.match(/^\s*([a-z_]+):(.*)$/);
+      if (!m) continue;
+      key = m[1];
+      if (!(m[1] in fields)) fields[m[1]] = scalar(m[2]);
     }
     if (j >= lines.length) break; // unclosed block: not an approval yet
-    out.push({ fields, start: i, end: j });
+    out.push({ fields, options, start: i, end: j });
     i = j;
   }
   return out;
 }
 
 /**
- * Returns `text` with only the `status:` value of approval `id` changed from pending to `decision`.
- * Every other byte stays as it was. Refuses unknown, duplicated and non-pending ids.
+ * An approval with options needs one of them to be approved; one without options takes none. Returns the checked
+ * choice (or undefined). Shared by the Mac and the cloud so both refuse the same things.
  */
-export function setStatus(text: string, id: string, decision: Decision): string {
+export function checkChoice(options: Option[], decision: Decision, choice: unknown): string | undefined {
+  if (decision === "rejected" || !options.length) {
+    if (choice !== undefined && choice !== null && choice !== "") throw httpError(400, decision === "rejected" ? "A rejection takes no option." : "This approval has no options to pick from.");
+    return undefined;
+  }
+  if (typeof choice !== "string" || !options.some((o) => o.key === choice)) throw httpError(400, `Pick one of the options: ${options.map((o) => o.key).join(", ")}.`);
+  return choice;
+}
+
+/** What Felix is told (and what the dashboard's commit says): "Approved <id>", "Approved <id> (Swify, choice A)", … */
+export function decisionText(id: string, decision: Decision, origin: Origin, choice?: string) {
+  const tags = [origin === "swify" && "Swify", choice && `choice ${choice}`].filter(Boolean).join(", ");
+  return `${decision === "approved" ? "Approved" : "Rejected"} ${id}${tags ? ` (${tags})` : ""}`;
+}
+
+/**
+ * Returns `text` with only the `status:` value of approval `id` changed from pending to `decision` and, when a choice is
+ * given, a `choice:` line set in that same block (replaced if present, else added right after `status:`).
+ * Every other byte stays as it was. Refuses unknown, duplicated and non-pending ids, and choices the block does not offer.
+ */
+export function setStatus(text: string, id: string, decision: Decision, choice?: string): string {
   const hits = parseBlocks(text).filter((b) => b.fields.id === id);
   if (hits.length === 0) throw httpError(404, `No approval with id ${id}.`);
   if (hits.length > 1) throw httpError(409, `The id ${id} appears more than once, so nothing was changed. Ask Felix to fix blockers.md.`);
   const b = hits[0];
   if (b.fields.status !== "pending") throw httpError(409, `${id} is already ${b.fields.status || "missing a status"}, not pending.`);
+  const picked = checkChoice(b.options, decision, choice);
   const lines = text.split("\n");
   const k = lines.findIndex((l, n) => n > b.start && n < b.end && /^\s*status:/.test(l));
   lines[k] = lines[k].replace(/^(\s*status:\s*)(["']?)pending\2/, `$1$2${decision}$2`);
+  if (picked) {
+    const c = lines.findIndex((l, n) => n > b.start && n < b.end && /^\s*choice:/.test(l));
+    const eol = lines[k].endsWith("\r") ? "\r" : "";
+    if (c >= 0) lines[c] = lines[c].replace(/^(\s*choice:).*?(\r?)$/, `$1 ${picked}$2`);
+    else lines.splice(k + 1, 0, `${lines[k].match(/^\s*/)![0]}choice: ${picked}${eol}`);
+  }
   return lines.join("\n");
 }
 
 const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
 
-export function toApproval(f: Record<string, string>, origin: Origin): RealApproval {
+export function toApproval(f: Record<string, string>, origin: Origin, options: Option[] = []): RealApproval {
   const amount = Number(f.amount) || 0;
   const money = amount ? usd(amount) : "";
   const title = f.title || f.id;
@@ -102,6 +141,7 @@ export function toApproval(f: Record<string, string>, origin: Origin): RealAppro
     status: f.status === "approved" || f.status === "rejected" ? f.status : "pending",
     action: `${(f.summary || title).replace(/[.!?]*$/, ".")}${money ? ` Amount: ${money}.` : ""} Tells Felix "${tell}`,
     detailsPath: f.details_path || undefined,
+    ...(options.length ? { options, recommended: options.some((o) => o.key === f.recommended) ? f.recommended : undefined } : {}),
   };
 }
 

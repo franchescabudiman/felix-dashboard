@@ -12,6 +12,8 @@ export interface CalendarItem {
 
 export interface Approval {
   id: string;
+  /** Whose blockers file it is in (live data): Swify's file is never written. */
+  origin?: "felix" | "swify";
   title: string;
   project: string;
   /** One line shown on the Home card, e.g. "$3,480 total". */
@@ -27,6 +29,9 @@ export interface Approval {
   /** What exactly will happen when approved (shown before confirm). */
   action: string;
   detailsPath?: string;
+  /** The answers to pick from (approving means picking one); `recommended` is Felix's pick. */
+  options?: { key: string; label: string }[];
+  recommended?: string;
   /** What the Review view shows. */
   review?: { recipients: string[]; drafts: string[]; attachments: string[]; recommendation: string };
   /** Live only: Felix was told and is still working on it. */

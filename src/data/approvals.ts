@@ -7,7 +7,7 @@ export interface ApprovalsSource {
    * Updates the blocker in memory/blockers.md (Swify's file is never written), then tells Felix (Mac) or leaves it in
    * the repo for Felix's next turn (cloud). Returns one sentence saying exactly what happened.
    */
-  decide(id: string, decision: "approved" | "rejected", resend?: boolean): Promise<string>;
+  decide(id: string, decision: "approved" | "rejected", resend?: boolean, choice?: string): Promise<string>;
   /** Markdown of the approval's details_path, or null when it has none. */
   details(a: Approval): Promise<string | null>;
   /** Manual work for the Mac (```manual blocks) that is not done yet. Mac: pulls new work from GitHub first; `check` = now. */
@@ -57,11 +57,11 @@ const mock: ApprovalsSource = {
   async pending() {
     return mockItems.filter((a) => a.status === "pending");
   },
-  async decide(id, decision) {
+  async decide(id, decision, _resend, choice) {
     const item = mockItems.find((a) => a.id === id);
     if (item) item.status = decision;
     emit("approvals");
-    return sentFelix(`${decision === "approved" ? "Approved" : "Rejected"} ${id}`);
+    return sentFelix(`${decision === "approved" ? "Approved" : "Rejected"} ${id}${choice ? ` (choice ${choice})` : ""}`);
   },
   async details() {
     return null;
@@ -82,9 +82,9 @@ const mock: ApprovalsSource = {
 // The ```approval blocks in memory/blockers.md and swify/memory/blockers.md.
 const real: ApprovalsSource = {
   pending: () => getJson<Approval[]>("/api/approvals"),
-  async decide(id, decision, resend = false) {
+  async decide(id, decision, resend = false, choice) {
     try {
-      return sentFelix((await postJson<{ sent: string }>("/api/approvals/decide", { id, decision, resend, model: modelAlias() })).sent);
+      return sentFelix((await postJson<{ sent: string }>("/api/approvals/decide", { id, decision, resend, choice, model: modelAlias() })).sent);
     } finally {
       // Refresh now on any outcome: a failed send comes back marked unsent.
       emit("approvals");
@@ -114,9 +114,9 @@ const real: ApprovalsSource = {
 // Felix sees it at its next turn, so the item says "Saved" until Felix has picked it up.
 const cloud: ApprovalsSource = {
   pending: () => getJson<Approval[]>("/api/cloud/approvals"),
-  async decide(id, decision) {
+  async decide(id, decision, _resend, choice) {
     try {
-      const r = await postJson<{ sent: string }>("/api/cloud/approvals/decide", { id, decision });
+      const r = await postJson<{ sent: string }>("/api/cloud/approvals/decide", { id, decision, choice });
       return `Saved “${r.sent}” in Felix's files. Felix sees it at its next turn.`;
     } finally {
       emit("approvals");

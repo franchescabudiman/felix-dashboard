@@ -91,13 +91,60 @@ The numbers refresh whenever an interactive Claude Code session in `~/felix` is 
 dashboard's own messages) do not run the status line, so after 15 minutes without an open session the dashboard marks
 the numbers "est.".
 
-## 4. Check it worked
+## 4. Live work in the cloud dashboard (cloud lane and Mac)
+
+The cloud dashboard's Tasks, Subagents, Activity and Today panels read copies of the event log that Felix's backup
+pushes to `outputs/dashboard/`. Two changes make that work for the cloud main lane too.
+
+**4a. The hooks.** Section 1 above is all it takes: the cloud lane loads the same committed
+`~/felix/.claude/settings.json`, so once those hooks are merged in, the cloud main lane writes
+`.dashboard/events.jsonl` in its own container exactly like the Mac does (`.dashboard/` stays gitignored). The script
+logs agent names, the short task title Felix gives each subagent, tool names, file names and approval ids. It never
+logs prompt text, command text or file contents.
+
+**4b. One file per machine in the backup.** Each machine (and each cloud session) shares its own copy, so the cloud
+lane and the Mac never edit the same file and never conflict in git. The dashboard merges every
+`outputs/dashboard/events*.jsonl` and uses the newest `outputs/dashboard/usage*.json`. In `~/felix/scripts/backup.sh`,
+replace the current block
+
+```bash
+# F.E.L.I.X. dashboard (cloud mode) reads these copies: event log tail and usage snapshot. Never prompt text.
+if [ -f .dashboard/events.jsonl ] || [ -f .dashboard/usage.json ]; then
+  mkdir -p outputs/dashboard
+  [ -f .dashboard/events.jsonl ] && tail -n 2000 .dashboard/events.jsonl > outputs/dashboard/events.jsonl
+  [ -f .dashboard/usage.json ] && cp .dashboard/usage.json outputs/dashboard/usage.json
+fi
+```
+
+with
+
+```bash
+# F.E.L.I.X. dashboard (cloud mode) reads these copies: event log tail and usage snapshot. Never prompt text.
+# One file per machine or cloud session, so the cloud lane and the Mac never write the same file.
+if [ -f .dashboard/events.jsonl ] || [ -f .dashboard/usage.json ]; then
+  if [ "$(uname)" = Darwin ]; then LANE=mac
+  else LANE="cloud-$(printf %s "${CLAUDE_CODE_SESSION_ID:-$(hostname -s)}" | tr -cd 'A-Za-z0-9' | cut -c1-12)"; fi
+  mkdir -p outputs/dashboard
+  [ -f .dashboard/events.jsonl ] && tail -n 2000 .dashboard/events.jsonl > "outputs/dashboard/events-$LANE.jsonl"
+  [ -f .dashboard/usage.json ] && cp .dashboard/usage.json "outputs/dashboard/usage-$LANE.json"
+fi
+```
+
+Why the session id in the cloud: every cloud container is called `vm`, so the host name alone would put parallel
+cloud sessions in one file. `CLAUDE_CODE_SESSION_ID` is set in Claude Code's cloud sessions; if a hook ever runs
+without it, the host name is used instead. The old `outputs/dashboard/events.jsonl` and `usage.json`, if present,
+are still read; they can be removed later (that is a deletion, so ask Franchesca first).
+
+shortcut: the dashboard reads at most 12 event files (and 12 usage files). Each cloud session adds one file, so
+after many sessions the oldest ones stop counting; archiving old `events-cloud-*.jsonl` files keeps it current.
+
+## 5. Check it worked
 
 1. Open Claude Code in `~/felix`, send any message that uses a subagent.
 2. `tail -3 ~/felix/.dashboard/events.jsonl` shows new lines.
 3. Dashboard -> Settings -> Connected sources: Tasks, Subagents, Activity and Stats show "Healthy".
 
-## 5. Models
+## 6. Models
 
 Messages, approvals, retries and scheduled jobs run the orchestrator with `--model sonnet` unless Settings picks
 another model. Subagents keep the models Felix's Triage loop chooses: the dashboard never sets a subagent model and

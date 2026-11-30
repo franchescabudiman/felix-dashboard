@@ -1,7 +1,7 @@
 import { validateEntry, type ScheduleEntry } from "../data/schedule-spec.ts";
 import type { Approval, Conversation } from "../data/types.ts";
 import {
-  BLOCKER_FILES, HANDOFF_RE, ID_RE, denied, derive, fromSnapshot, httpError, parseBlocks, parseLines, setStatus, toApproval, toGraph,
+  BLOCKER_FILES, HANDOFF_RE, ID_RE, checkChoice, decisionText, denied, derive, fromSnapshot, httpError, parseBlocks, parseLines, setStatus, toApproval, toGraph,
   toManual, toSchedule, upcoming, type Block, type Decision, type Origin, type Raw, type Snapshot,
 } from "../server/parse.ts";
 import { cached, github, toBin, utf8, type GhEnv, type GitHub } from "./github.ts";
@@ -11,7 +11,7 @@ import { cached, github, toBin, utf8, type GhEnv, type GitHub } from "./github.t
  * on the Mac, behind the loopback-only Next route src/app/api/cloud/[...path]/route.ts. Web APIs only.
  * It reads Felix's private repo and writes only: the `status:` line of a Felix approval, the dashboard inbox
  * (memory/inbox/chat.md) and schedules.json. Swify's files are never written. It never calls a model; a chat message
- * may fire Felix's own Claude Code routine (the user pressed Send).
+ * may wake Felix's main lane through its routine trigger (the user pressed Send); the message text is never sent there.
  */
 export interface Env extends GhEnv {
   ICAL_URL?: string;
@@ -32,7 +32,6 @@ const errorJson = (e: unknown) => {
   const status = (e as { status?: number }).status;
   return json({ error: status ? (e as Error).message : "Something went wrong in the cloud dashboard." }, status ?? 500);
 };
-const word = (d: Decision) => (d === "approved" ? "Approved" : "Rejected");
 const DASH = "dashboard: ";
 const INBOX = "memory/inbox/chat.md";
 const REPLIES = "memory/inbox/replies";
@@ -100,7 +99,7 @@ async function decisions(gh: GitHub): Promise<Map<string, Rec>> {
   const since = new Date(Date.now() - 30 * DAY).toISOString();
   const [felix, swify] = await Promise.all([gh.commits(BLOCKER_FILES.felix, since), gh.commits(INBOX, since)]);
   for (const c of [...felix, ...swify].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))) {
-    const m = c.message.match(/^dashboard: (Approved|Rejected) ([A-Za-z0-9._-]+)(?: \(Swify\))?(?:\s+created: (\S+))?/);
+    const m = c.message.match(/^dashboard: (Approved|Rejected) ([A-Za-z0-9._-]+)(?: \((?:Swify|choice \w+|Swify, choice \w+)\))?(?:\s+created: (\S+))?/);
     if (m && !out.has(m[2])) out.set(m[2], { decision: m[1] === "Approved" ? "approved" : "rejected", created: m[3] ?? "", sha: c.sha, at: c.at });
   }
   return out;
@@ -122,7 +121,7 @@ async function approvalItems(gh: GitHub) {
   for (const [origin, text] of [["felix", felix], ["swify", swify]] as const) {
     for (const b of withResolved(text ?? "")) {
       if (!b.fields.id || !ID_RE.test(b.fields.id) || !b.fields.status) invalid++;
-      else items.push({ ...toApproval(b.fields, origin), resolved: b.resolved });
+      else items.push({ ...toApproval(b.fields, origin, b.options), resolved: b.resolved });
     }
   }
   return { items, invalid };
@@ -166,29 +165,31 @@ async function decide(gh: GitHub, body: Record<string, unknown>) {
   if (hits.length === 0) throw httpError(404, `No approval with id ${id}.`);
   if (hits.length > 1) throw httpError(409, `The id ${id} appears more than once, so nothing was changed.`);
   const { b, origin } = hits[0];
-  const a = toApproval(b.fields, origin);
+  const a = toApproval(b.fields, origin, b.options);
   const created = a.created.slice(0, 10);
   const r = recs.get(id);
   if (r && r.created === created && (origin === "swify" || a.status === r.decision)) throw httpError(409, `${id} was already ${r.decision} from the dashboard.`);
   if (a.status !== "pending") throw httpError(409, `${id} is already ${a.status}, not pending.`);
-  const message = `${DASH}${word(decision)} ${id}${origin === "swify" ? " (Swify)" : ""}\n\ncreated: ${created}`;
+  const choice = checkChoice(b.options, decision, body.choice);
+  const told = decisionText(id, decision, origin, choice);
+  const message = `${DASH}${told}\n\ncreated: ${created}`;
   // Felix's file: only that block's status line changes (setStatus keeps every other byte). Swify's file: never written;
   // the decision goes to the dashboard inbox for Felix to relay to Swify Manager, as on the Mac.
   const saved = origin === "felix"
-    ? await gh.put(BLOCKER_FILES.felix, setStatus(file!.bin, id, decision), file!.sha, message)
-    : await appendTurn(gh, { conversation: ACTIONS_ID, via: "note", status: "noted", text: `${word(decision)} ${id} (Swify)` }, message);
-  return { ok: true, origin, sent: `${word(decision)} ${id}${origin === "swify" ? " (Swify)" : ""}`, at: saved.at };
+    ? await gh.put(BLOCKER_FILES.felix, setStatus(file!.bin, id, decision, choice), file!.sha, message)
+    : await appendTurn(gh, { conversation: ACTIONS_ID, via: "note", status: "noted", text: told }, message);
+  return { ok: true, origin, sent: told, at: saved.at };
 }
 
 // ---------- Inbox: chat turns and Felix's reply files ----------
 
 /**
  * memory/inbox/chat.md holds one ```turn block per message:
- *   id (<conversation>-<n>), conversation, n, at, via (routine / note), status (queued / fired / failed / noted),
- *   session_url (routine only), reply (memory/inbox/replies/<id>.md), text (JSON string)
- * Felix answers a "noted" turn at its next turn by writing the reply file; a fired routine session answers its own.
+ *   id (<conversation>-<n>), conversation, n, at, via (note; older turns may say routine), status (noted),
+ *   woke (when the main lane was poked to answer now), reply (memory/inbox/replies/<id>.md), text (JSON string)
+ * The main-lane Felix answers each "noted" turn by writing its reply file: at its next turn, or at once when woken.
  */
-export interface Turn { id: string; conversation: string; n: number; at: string; via: "routine" | "note"; status: string; session_url?: string; reply: string; text: string }
+export interface Turn { id: string; conversation: string; n: number; at: string; via: "routine" | "note"; status: string; session_url?: string; woke?: string; reply: string; text: string }
 const HEADER = `---
 type: inbox
 status: active
@@ -207,7 +208,7 @@ const turnText = (t: Turn) => ["```turn", ...Object.entries(t).filter(([, v]) =>
 export function parseTurns(text: string): Turn[] {
   return parseBlocks(text, "turn").flatMap(({ fields: f }) =>
     CONV_RE.test(f.conversation ?? "") && /^\d+$/.test(f.n ?? "")
-      ? [{ id: f.id, conversation: f.conversation, n: Number(f.n), at: f.at, via: f.via === "routine" ? "routine" : "note", status: f.status, session_url: f.session_url || undefined, reply: f.reply, text: f.text ?? "" } as Turn]
+      ? [{ id: f.id, conversation: f.conversation, n: Number(f.n), at: f.at, via: f.via === "routine" ? "routine" : "note", status: f.status, session_url: f.session_url || undefined, woke: f.woke || undefined, reply: f.reply, text: f.text ?? "" } as Turn]
       : []);
 }
 
@@ -242,7 +243,7 @@ async function updateTurn(gh: GitHub, id: string, patch: Partial<Turn>) {
     const turns = file ? parseTurns(utf8(file.bin)) : [];
     if (!turns.some((t) => t.id === id)) throw httpError(404, "That message is no longer in the inbox.");
     try {
-      return await gh.put(INBOX, toBin(inboxText(turns.map((t) => (t.id === id ? { ...t, ...patch } : t)))), file!.sha, `${DASH}chat ${id} ${patch.status}`);
+      return await gh.put(INBOX, toBin(inboxText(turns.map((t) => (t.id === id ? { ...t, ...patch } : t)))), file!.sha, `${DASH}chat ${id} ${Object.keys(patch).join(" ")}`);
     } catch (e) {
       if ((e as { status?: number }).status !== 409 || attempt >= 2) throw e;
     }
@@ -252,77 +253,49 @@ async function updateTurn(gh: GitHub, id: string, patch: Partial<Turn>) {
 const stripFront = (md: string) => md.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
 const readReply = (gh: GitHub, path: string) => gh.text(path).then((t) => (t === null ? null : stripFront(t)));
 
-const ROUTINE_PER_HOUR = 30;
-const CONTEXT_CHARS = 12_000;
+const WAKES_PER_HOUR = 30; // Claude's limit per routine
 
-/** What the routine session gets: recent turns from the repo (conversation memory), the message, and where to answer. */
-async function routineText(gh: GitHub, turns: Turn[], t: Turn) {
-  const earlier = turns.filter((x) => x.conversation === t.conversation && x.n < t.n).slice(-4);
-  const lines: string[] = [];
-  for (const x of earlier) {
-    const reply = await readReply(gh, x.reply).catch(() => null);
-    lines.push(`Franchesca: ${x.text.slice(0, 1500)}`, `Felix: ${reply ? reply.slice(0, 1500) : "(no reply)"}`);
-  }
-  let context = lines.join("\n");
-  if (context.length > CONTEXT_CHARS) context = "…" + context.slice(-CONTEXT_CHARS);
-  return [
-    `Message from Franchesca through the F.E.L.I.X. dashboard (conversation ${t.conversation}, turn ${t.n}).`,
-    context ? `\nEarlier in this conversation:\n${context}\n` : "",
-    `Franchesca says:\n${t.text}\n`,
-    `Write your concise reply (plain markdown, no secrets) to ${t.reply}, then run bash scripts/backup.sh so it reaches GitHub. The dashboard shows that file as your answer.`,
-  ].join("\n");
-}
-
-/** Fires Felix's routine (POST /v1/claude_code/routines/{id}/fire). The token stays here; it is never returned or logged. */
-async function fire(env: Env, text: string): Promise<string> {
+/**
+ * Pokes Felix's main lane through its routine's API trigger (POST /v1/claude_code/routines/{id}/fire). The body only
+ * names the inbox turn, never the message: the main lane reads memory/inbox/chat.md itself. The token stays here; it is
+ * never returned or logged. Whatever the reply contains (a session link or not) is ignored: the answer comes as a file.
+ */
+async function wake(env: Env, turnId: string): Promise<void> {
   const base = (env.ROUTINE_API || "https://api.anthropic.com").replace(/\/$/, "");
   const res = await fetch(`${base}/v1/claude_code/routines/${encodeURIComponent(env.ROUTINE_ID!)}/fire`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.ROUTINE_FIRE_TOKEN}`, "anthropic-version": "2026-10-21", "content-type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text: `dashboard note ${turnId}` }),
     signal: AbortSignal.timeout(20_000),
   }).catch(() => null);
-  if (!res) throw httpError(502, "Could not reach Claude to start Felix.");
-  if (res.status === 429) throw httpError(429, "Claude's limit for Felix's routine was reached. Try again later.");
-  if (!res.ok) throw httpError(502, `Claude did not start Felix (${res.status}). Check the routine in docs/cloud-deploy.md, step 5.`);
-  const j = (await res.json().catch(() => ({}))) as { claude_code_session_url?: string };
-  const url = j.claude_code_session_url ?? "";
-  if (!SESSION_RE.test(url)) throw httpError(502, "Claude started Felix but sent back no session link.");
-  return url;
+  if (!res?.ok) throw new Error(res ? `Claude answered ${res.status}` : "Claude could not be reached");
 }
 
+/**
+ * Sends a chat message: always saved first as a note in Felix's inbox (sha-checked commit). If the wake-up trigger is
+ * set (ROUTINE_ID + ROUTINE_FIRE_TOKEN), it then pokes the main lane so it answers now. Fail-safe: if the poke is off,
+ * over the hourly limit or fails, the note stays and Felix answers at its next turn, and the reply says which.
+ */
 async function send(gh: GitHub, env: Env, body: Record<string, unknown>) {
   const message = typeof body.message === "string" ? body.message.trim() : "";
   const conversation = String(body.conversationId ?? "");
   if (!message) throw httpError(400, "Type a message first.");
   if (message.length > MAX_MESSAGE) throw httpError(413, `Keep messages under ${MAX_MESSAGE.toLocaleString("en-US")} characters.`);
   if (!CONV_RE.test(conversation) || conversation === ACTIONS_ID) throw httpError(400, "That conversation id is not valid.");
-  const routine = !!(env.ROUTINE_ID && env.ROUTINE_FIRE_TOKEN);
-  if (!routine) {
-    const { turn } = await appendTurn(gh, { conversation, via: "note", status: "noted", text: message }, `${DASH}note ${conversation}`);
-    return { state: "noted", turn: { id: turn.id, n: turn.n, reply: turn.reply } };
-  }
-  if (!/^[A-Za-z0-9_-]{1,100}$/.test(env.ROUTINE_ID!)) throw httpError(503, "The routine id setting is not valid.");
-  // Saved as "queued" before firing: a clash refuses here, before any session starts, and the hour count includes it.
-  const rate = (turns: Turn[]) => {
-    const hour = turns.filter((x) => x.via === "routine" && x.status !== "failed" && Date.now() - Date.parse(x.at) < 3_600_000).map((x) => Date.parse(x.at)).sort();
-    if (hour.length >= ROUTINE_PER_HOUR) {
-      const at = new Date(hour[hour.length - ROUTINE_PER_HOUR] + 3_600_000);
-      throw httpError(429, `Felix's routine takes ${ROUTINE_PER_HOUR} messages an hour. Try again after ${at.toISOString().slice(11, 16)} UTC.`);
-    }
-  };
-  const { turn } = await appendTurn(gh, { conversation, via: "routine", status: "queued", text: message }, `${DASH}chat ${conversation}`, rate);
-  const turns = parseTurns((await gh.text(INBOX)) ?? "");
-  let url: string;
+  let hourCount = 0;
+  const count = (turns: Turn[]) => void (hourCount = turns.filter((x) => x.woke && Date.now() - Date.parse(x.woke) < 3_600_000).length);
+  const { turn } = await appendTurn(gh, { conversation, via: "note", status: "noted", text: message }, `${DASH}note ${conversation}`, count);
+  const out = { turn: { id: turn.id, n: turn.n, reply: turn.reply } };
+  if (!(env.ROUTINE_ID && env.ROUTINE_FIRE_TOKEN && /^[A-Za-z0-9_-]{1,100}$/.test(env.ROUTINE_ID))) return { state: "noted", ...out };
+  if (hourCount >= WAKES_PER_HOUR) return { state: "noted", ...out, why: `Felix was woken ${WAKES_PER_HOUR} times in the last hour, Claude's limit.` };
   try {
-    url = await fire(env, await routineText(gh, turns, turn));
+    await wake(env, turn.id);
   } catch (e) {
-    await updateTurn(gh, turn.id, { status: "failed" }).catch(() => {});
-    throw e;
+    return { state: "noted", ...out, why: `Felix could not be woken (${(e as Error).message}).` };
   }
-  // The session is running whatever happens next; a failed bookkeeping commit only costs the History link.
-  const kept = await updateTurn(gh, turn.id, { status: "fired", session_url: url }).then(() => true, () => false);
-  return { state: "working", turn: { id: turn.id, n: turn.n, reply: turn.reply, sessionUrl: url }, ...(kept ? {} : { warning: "Felix started, but the session link was not saved to History." }) };
+  // shortcut: if this bookkeeping commit fails, the hourly count misses one wake; Claude still enforces its own limit.
+  await updateTurn(gh, turn.id, { woke: new Date().toISOString() }).catch(() => {});
+  return { state: "woke", ...out };
 }
 
 async function history(gh: GitHub, env: Env): Promise<Conversation[]> {
@@ -339,7 +312,7 @@ async function history(gh: GitHub, env: Env): Promise<Conversation[]> {
       const reply = have.has(t.reply) ? await cached(`r:${t.reply}`, () => readReply(gh, t.reply), 600_000).catch(() => null) : null;
       if (reply) messages.push({ role: "felix", text: reply });
       else if (t.status === "failed") messages.push({ role: "felix", text: "Not sent: Felix was not started for this message." });
-      else if (t.via === "routine") messages.push({ role: "felix", text: "No reply yet.", ...(t.session_url ? { href: t.session_url } : {}) });
+      else if (t.via === "routine") messages.push({ role: "felix", text: "No reply yet.", ...(t.session_url ? { href: t.session_url } : {}) }); // older turns
       else messages.push({ role: "felix", text: "Waiting for Felix. Felix answers at its next turn.", ...(main ? { href: main, linkText: "Open in Claude" } : {}) });
     }
     const first = ts[0];
@@ -410,15 +383,28 @@ async function addSchedule(gh: GitHub, body: Record<string, unknown>) {
   return { schedule: toSchedule(entry) };
 }
 
-/** Felix's backup copies its hook event log and usage snapshot here (docs/cloud-deploy.md, Felix changes). */
-const EVENTS = "outputs/dashboard/events.jsonl";
-const USAGE = "outputs/dashboard/usage.json";
-const NO_EVENTS = "Felix's backup has not shared its event log yet (docs/cloud-deploy.md, Felix changes, step 2).";
+/**
+ * Felix's backup copies each machine's hook event log and usage snapshot to outputs/dashboard/, one file per machine
+ * or cloud session (events-<lane>.jsonl, usage-<lane>.json), so lanes never edit the same file. These are merged here.
+ * The older single files (events.jsonl, usage.json) still count. See docs/felix-hooks.md.
+ */
+const DASH_DIR = "outputs/dashboard";
+const EVENT_FILE = /^events(-[A-Za-z0-9._-]+)?\.jsonl$/;
+const USAGE_FILE = /^usage(-[A-Za-z0-9._-]+)?\.json$/;
+// shortcut: reads at most 12 files of each kind; older session files beyond that are ignored. Archive old ones if it grows.
+const MAX_FILES = 12;
+const NO_EVENTS = "No live activity yet: Felix's activity log isn't switched on in the cloud.";
+
+async function shared(gh: GitHub, re: RegExp) {
+  const names = (await gh.list(DASH_DIR)).filter((n) => re.test(n)).sort().slice(-MAX_FILES);
+  return (await Promise.all(names.map((n) => gh.text(`${DASH_DIR}/${n}`)))).filter((t): t is string => t !== null);
+}
 
 async function log(gh: GitHub) {
-  const text = await gh.text(EVENTS);
-  if (text === null) throw httpError(404, NO_EVENTS);
-  const { lastEvent: _l, ...d } = derive(parseLines(text));
+  const texts = await shared(gh, EVENT_FILE);
+  if (!texts.length) throw httpError(404, NO_EVENTS);
+  const events = texts.flatMap(parseLines).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  const { lastEvent: _l, ...d } = derive(events);
   // Approvals decided here today, too (the Mac logs its own as events).
   const today = new Date().toDateString();
   d.stats.approvals += [...(await decisions(gh)).values()].filter((r) => new Date(r.at).toDateString() === today).length;
@@ -426,21 +412,23 @@ async function log(gh: GitHub) {
 }
 
 async function usage(gh: GitHub) {
-  const raw = await gh.text(USAGE);
-  let s: Snapshot | null = null;
-  try {
-    s = raw ? JSON.parse(raw) : null;
-  } catch {
-    /* treated as missing */
-  }
-  if (!s?.ts || (!s.five_hour && !s.seven_day)) throw httpError(404, "No usage estimate in the cloud yet. It appears after Felix's backup shares the Mac's last numbers.");
+  const snaps = (await shared(gh, USAGE_FILE)).flatMap((raw) => {
+    try {
+      const s = JSON.parse(raw) as Snapshot;
+      return s?.ts && (s.five_hour || s.seven_day) ? [s] : [];
+    } catch {
+      return [];
+    }
+  });
+  const s = snaps.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0];
+  if (!s) throw httpError(404, "No usage numbers in the cloud yet: they come from the Mac's Claude Code status line.");
   return { ...fromSnapshot(s), estimated: true }; // always an estimate here: a copy from the last backup
 }
 
 async function health(gh: GitHub, env: Env) {
   const safe = async (f: () => Promise<{ ok: boolean; reason: string }>) => f().catch((e: Error) => ({ ok: false, reason: e.message || "Could not be read." }));
   const repo = await safe(async () => ((await gh.text("CLAUDE.md")) !== null ? { ok: true, reason: "" } : { ok: false, reason: "The repo has no CLAUDE.md. Check GITHUB_REPO." }));
-  const events = await safe(async () => ((await gh.text(EVENTS)) !== null ? { ok: true, reason: "From Felix's last backup." } : { ok: false, reason: NO_EVENTS }));
+  const events = await safe(async () => ((await shared(gh, EVENT_FILE)).length ? { ok: true, reason: "From Felix's last backup." } : { ok: false, reason: NO_EVENTS }));
   const [knowledge, approvals, sched, cal, use] = await Promise.all([
     safe(async () => ((await gh.text("outputs/knowledge-graph/graph.json")) ? { ok: true, reason: "graph.json from GitHub." } : { ok: false, reason: "graph.json is missing in the repo." })),
     safe(async () => {
@@ -461,7 +449,7 @@ async function health(gh: GitHub, env: Env) {
     sources: {
       knowledge, approvals, tasks: events, subagents: events, activity: events, stats: events, schedules: sched, calendar: cal, usage: use,
       conversations: routine
-        ? { ok: true, reason: "Each message starts its own Felix routine session; replies appear here." }
+        ? { ok: true, reason: "Each message goes to Felix's inbox and wakes Felix to answer now; replies appear here." }
         : { ok: true, reason: `Messages go to Felix's inbox; Felix answers at its next turn and the reply appears here.${mainSession(env) ? "" : " Add MAIN_SESSION_URL to show Open in Claude."}` },
     },
   };

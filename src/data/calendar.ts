@@ -31,7 +31,7 @@ const real: CalendarSource = {
 const cloud: CalendarSource = {
   async upNext(limit = 3) {
     const r = await getJson<{ setup: boolean; items: CalendarItem[] }>(`/api/cloud/calendar?limit=${limit}`);
-    if (r.setup) throw new Error("No calendar link in the cloud yet. Felix can walk you through adding it.");
+    if (r.setup) throw new Error("No calendar link yet: Felix can set it up for you.");
     return r.items;
   },
 };

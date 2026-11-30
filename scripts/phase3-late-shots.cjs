@@ -29,7 +29,7 @@ const LATE = 20000;
   // Desktop, Agent page, Swify item: Swify's file is never written, whatever happens.
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: "America/Los_Angeles" });
-    await ctx.addInitScript((live) => localStorage.setItem("felix.settings.v2", JSON.stringify({ live, model: "Sonnet", where: "mac" })), PANELS);
+    await ctx.addInitScript((live) => localStorage.setItem("felix.settings.v3", JSON.stringify({ live, model: "Sonnet", where: "mac" })), PANELS);
     const page = await ctx.newPage();
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -75,7 +75,7 @@ const LATE = 20000;
   // Mobile, Home card, Felix's money item: the status line changes once; the note stays with that item.
   {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, timezoneId: "America/Los_Angeles" });
-    await ctx.addInitScript((live) => localStorage.setItem("felix.settings.v2", JSON.stringify({ live, model: "Sonnet", where: "mac" })), PANELS);
+    await ctx.addInitScript((live) => localStorage.setItem("felix.settings.v3", JSON.stringify({ live, model: "Sonnet", where: "mac" })), PANELS);
     const page = await ctx.newPage();
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

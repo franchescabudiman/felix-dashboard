@@ -25,7 +25,7 @@ const settle = (page) => page.waitForTimeout(1500);
     const ctx = await browser.newContext({
       viewport: { width: s.width, height: s.height }, deviceScaleFactor: s.dpr, hasTouch: !!s.mobile, isMobile: !!s.mobile, timezoneId: "America/Los_Angeles",
     });
-    await ctx.addInitScript((live) => localStorage.setItem("felix.settings.v2", JSON.stringify({ live, model: "Sonnet", where: "mac" })), PANELS);
+    await ctx.addInitScript((live) => localStorage.setItem("felix.settings.v3", JSON.stringify({ live, model: "Sonnet", where: "mac" })), PANELS);
     const page = await ctx.newPage();
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

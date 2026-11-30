@@ -149,6 +149,55 @@ test("refuses unknown, not-pending, duplicated and malformed ids", async () => {
   assert.equal(fake.commits().length, n);
 });
 
+const OPT = "B-20261127-pick-route";
+const OPT_BLOCK = `
+- 2026-11-27 · [[swify]] · Pick a route
+  \`\`\`approval
+  id: B-20261127-pick-route
+  title: Pick a way to connect Swify's Gmail and Drive
+  project: swify
+  summary: "Choose A, B or C."
+  amount: 0
+  drafted_by: felix
+  created: 2026-11-27
+  options:
+    - A: Research another route
+    - B: "Reconnect the existing Gmail+Drive connectors to admin@"
+    - C: Park it
+  recommended: A
+  status: pending      # pending / approved / rejected
+  \`\`\`
+`;
+
+test("options: one is picked; only that block's status and a new choice line change; told with the choice", async () => {
+  fake.felixCommit(BLOCKERS, fake.file(BLOCKERS).replace("\n## Resolved", OPT_BLOCK + "\n## Resolved"));
+  const listed = (await call("/approvals")).json.find((a: any) => a.id === OPT);
+  assert.deepEqual(listed.options.map((o: any) => o.key + ":" + o.label), ["A:Research another route", "B:Reconnect the existing Gmail+Drive connectors to admin@", "C:Park it"]);
+  assert.equal(listed.recommended, "A");
+  const n = fake.commits().length;
+  assert.equal((await call("/approvals/decide", { body: { id: OPT, decision: "approved" } })).status, 400, "an option must be picked");
+  assert.equal((await call("/approvals/decide", { body: { id: OPT, decision: "approved", choice: "D" } })).status, 400);
+  assert.equal(fake.commits().length, n, "nothing written");
+  const before = fake.file(BLOCKERS);
+  const r = await call("/approvals/decide", { body: { id: OPT, decision: "approved", choice: "B" } });
+  assert.equal(r.json.sent, `Approved ${OPT} (choice B)`);
+  assert.equal(fake.file(BLOCKERS), before.replace("  status: pending      # pending / approved / rejected\n  ```\n\n## Resolved", "  status: approved      # pending / approved / rejected\n  choice: B\n  ```\n\n## Resolved"));
+  assert.match(fake.commits().at(-1).message, new RegExp(`^dashboard: Approved ${OPT} \\(choice B\\)\\n\\ncreated: 2026-11-27$`));
+  assert.equal((await call("/approvals")).json.find((a: any) => a.id === OPT).saved.decision, "approved", "the choice commit counts as a decision");
+  assert.equal((await call("/approvals/decide", { body: { id: OPT, decision: "approved", choice: "A" } })).status, 409);
+});
+
+test("options on a Swify item: Swify's file untouched; the inbox gets 'Approved <id> (Swify, choice A)'", async () => {
+  const sw = fake.file("swify/memory/blockers.md");
+  fake.felixCommit("swify/memory/blockers.md", sw + OPT_BLOCK.replace(OPT, "S-20261127-pick"));
+  const swBefore = fake.file("swify/memory/blockers.md");
+  const r = await call("/approvals/decide", { body: { id: "S-20261127-pick", decision: "approved", choice: "A" } });
+  assert.equal(r.json.sent, "Approved S-20261127-pick (Swify, choice A)");
+  assert.equal(fake.file("swify/memory/blockers.md"), swBefore);
+  assert.equal(parseTurns(fake.file(INBOX)).at(-1)!.text, "Approved S-20261127-pick (Swify, choice A)");
+  assert.equal((await call("/approvals/decide", { body: { id: ID, decision: "approved", choice: "A" } })).status, 400, "no options, no choice");
+});
+
 test("writes need POST, JSON, the site's own origin and a small body", async () => {
   const d = { id: ID, decision: "approved" };
   assert.equal((await call("/approvals/decide", { body: d, headers: { origin: "https://evil.example" } })).status, 403);
@@ -192,44 +241,54 @@ test("main session link: shown only when MAIN_SESSION_URL is a claude.ai address
 
 const ROUTINE = { ROUTINE_ID: "trig_fake", ROUTINE_FIRE_TOKEN: ROUTINE_TOKEN };
 
-test("chat with a routine: saved as queued, fired once with the reply path and earlier turns, then marked fired", async () => {
+test("wake-up: the note is saved first, then the main lane is poked with only the turn id, never the message", async () => {
   const r = await call("/chat/send", { body: { message: "Book dinner Saturday", conversationId: "c2" }, env: ROUTINE });
   assert.equal(r.status, 200);
-  assert.equal(r.json.state, "working");
-  assert.equal(r.json.turn.sessionUrl, "https://claude.ai/code/session_fake1");
-  assert.equal(fake.fires.length, 1);
-  assert.match(fake.fires[0].text, /Franchesca says:\nBook dinner Saturday/);
-  assert.match(fake.fires[0].text, /to memory\/inbox\/replies\/c2-1\.md, then run bash scripts\/backup\.sh/);
+  assert.deepEqual([r.json.state, r.json.turn.id], ["woke", "c2-1"]);
+  assert.deepEqual(fake.fires.map((f: any) => [f.routine, f.text]), [["trig_fake", "dashboard note c2-1"]]);
+  assert.ok(!fake.fires[0].text.includes("Book dinner"), "the message text never goes to the trigger");
   const t = parseTurns(fake.file(INBOX))[0];
-  assert.deepEqual([t.status, t.session_url, t.via], ["fired", "https://claude.ai/code/session_fake1", "routine"]);
+  assert.deepEqual([t.via, t.status, t.reply], ["note", "noted", "memory/inbox/replies/c2-1.md"], "the main lane answers it like any note");
+  assert.ok(t.woke && !t.session_url);
   fake.felixCommit("memory/inbox/replies/c2-1.md", "Booked 7:30 PM.\n");
-  await call("/chat/send", { body: { message: "Make it 8", conversationId: "c2" }, env: ROUTINE });
-  assert.match(fake.fires[1].text, /Earlier in this conversation:\nFranchesca: Book dinner Saturday\nFelix: Booked 7:30 PM\./);
-  const h = (await call("/chat/history", { env: ROUTINE })).json.find((c: any) => c.id === "c2");
-  assert.deepEqual(h.messages.at(-1), { role: "felix", text: "No reply yet.", href: "https://claude.ai/code/session_fake2" });
+  assert.equal((await call("/chat/reply?conversation=c2&n=1")).json.reply, "Booked 7:30 PM.");
 });
 
-test("chat with a routine: a failed fire is recorded as failed and never retried by itself", async () => {
-  fake.opts.fireStatus = 500;
-  const r = await call("/chat/send", { body: { message: "hello", conversationId: "c3" }, env: ROUTINE });
-  assert.equal(r.status, 502);
-  assert.equal(fake.fires.length, 1);
-  assert.equal(parseTurns(fake.file(INBOX))[0].status, "failed");
-  fake.opts.fireStatus = 429;
-  const r2 = await call("/chat/send", { body: { message: "hello", conversationId: "c3" }, env: ROUTINE });
-  assert.equal(r2.status, 429);
-  assert.equal(fake.fires.length, 2);
+test("wake-up fails safe: a failed or refused poke leaves an honest note, with the reason, and is not retried", async () => {
+  for (const status of [500, 429]) {
+    fake.opts.fireStatus = status;
+    const r = await call("/chat/send", { body: { message: "hello", conversationId: `c3${status}` }, env: ROUTINE });
+    assert.equal(r.status, 200, "the message is saved even when the poke fails");
+    assert.equal(r.json.state, "noted");
+    assert.match(r.json.why, new RegExp(`could not be woken \\(Claude answered ${status}\\)`));
+  }
+  assert.equal(fake.fires.length, 2, "one attempt per message");
+  assert.ok(parseTurns(fake.file(INBOX)).every((t) => t.status === "noted" && !t.woke));
+  const bad = await call("/chat/send", { body: { message: "x", conversationId: "c3x" }, env: { ROUTINE_ID: "bad id!", ROUTINE_FIRE_TOKEN: ROUTINE_TOKEN } });
+  assert.deepEqual([bad.json.state, fake.fires.length], ["noted", 2], "an invalid routine id never fires");
 });
 
-test("chat with a routine: the 30-an-hour limit refuses before anything starts", async () => {
+test("wake-up: 30 pokes an hour, then notes only, saying why", async () => {
   const now = Date.now();
-  const turns = Array.from({ length: 30 }, (_, i) => ["```turn", `id: c9-${i + 1}`, "conversation: c9", `n: ${i + 1}`, `at: ${new Date(now - i * 60_000).toISOString()}`, "via: routine", "status: fired", `reply: memory/inbox/replies/c9-${i + 1}.md`, 'text: "x"', "```"].join("\n"));
+  const turns = Array.from({ length: 30 }, (_, i) => ["```turn", `id: c9-${i + 1}`, "conversation: c9", `n: ${i + 1}`, `at: ${new Date(now - i * 60_000).toISOString()}`, "via: note", "status: noted", `woke: ${new Date(now - i * 60_000).toISOString()}`, `reply: memory/inbox/replies/c9-${i + 1}.md`, 'text: "x"', "```"].join("\n"));
   fake.felixCommit(INBOX, "# Dashboard inbox\n\n" + turns.join("\n\n") + "\n");
   const r = await call("/chat/send", { body: { message: "one more", conversationId: "c4" }, env: ROUTINE });
-  assert.equal(r.status, 429);
-  assert.match(r.json.error, /30 messages an hour/);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.state, "noted");
+  assert.match(r.json.why, /30 times in the last hour/);
   assert.equal(fake.fires.length, 0);
-  assert.equal(parseTurns(fake.file(INBOX)).length, 30, "nothing added");
+  assert.equal(parseTurns(fake.file(INBOX)).length, 31, "the note is still saved");
+});
+
+test("events from every machine are merged; usage takes the newest snapshot", async () => {
+  const before = (await call("/log")).json.tasks.length;
+  const ts = new Date().toISOString();
+  fake.felixCommit("outputs/dashboard/events-cloud-abc.jsonl", JSON.stringify({ ts, event: "subagent_started", id: "toolu_cloud1", agent: "researcher", task: "Cloud lane task" }) + "\n");
+  const log = (await call("/log")).json;
+  assert.equal(log.tasks.length, before + 1);
+  assert.equal(log.tasks[0].name, "Cloud lane task");
+  fake.felixCommit("outputs/dashboard/usage-mac.json", JSON.stringify({ ts, five_hour: { used_percentage: 77 } }));
+  assert.equal((await call("/usage")).json.fiveHour.percent, 77);
 });
 
 test("notes: memory/ and swify/memory/ .md only; secrets and escapes refused", async () => {

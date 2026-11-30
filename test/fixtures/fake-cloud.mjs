@@ -4,6 +4,7 @@
 //   the Claude Code routine "fire" endpoint, and the Cloudflare Access public keys (plus a signer for test tokens).
 // Usage as a module: const fake = await startFakeCloud({ root }); ... fake.close()
 // Usage from the shell: node test/fixtures/fake-cloud.mjs <felixDir> <port>  (prints the base URL and a test Access token)
+// FAKE_REPLY_MS: after a wake-up, the fake main lane writes the reply file this many ms later (-1 = never).
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -84,10 +85,14 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
         const { text } = JSON.parse(await body(req));
         fires.push({ routine: fire[1], text });
         if (opts.fireStatus !== 200) return send(res, opts.fireStatus, { error: "fake failure" });
-        const reply = text.match(/to (memory\/inbox\/replies\/[\w.-]+\.md)/)?.[1];
-        if (reply && opts.replyAfterMs >= 0) {
-          const said = text.split("Franchesca says:\n")[1]?.split("\n")[0] ?? "";
-          setTimeout(() => commit("Felix auto-backup", { [reply]: Buffer.from(`Fake Felix reply to: ${said}\n`) }), opts.replyAfterMs);
+        // A wake-up names the inbox turn; the fake main lane answers it by writing that turn's reply file.
+        const id = text.match(/^dashboard note ([\w-]+)$/)?.[1];
+        if (id && opts.replyAfterMs >= 0) {
+          setTimeout(() => {
+            const inbox = files.get("memory/inbox/chat.md")?.toString("utf8") ?? "";
+            const said = inbox.split(`id: ${id}\n`)[1]?.match(/text: (".*")/)?.[1];
+            commit("Felix auto-backup", { [`memory/inbox/replies/${id}.md`]: Buffer.from(`Fake Felix reply to: ${said ? JSON.parse(said) : id}\n`) });
+          }, opts.replyAfterMs);
         }
         return send(res, 201, { type: "routine_fire", claude_code_session_id: `session_fake${fires.length}`, claude_code_session_url: `https://claude.ai/code/session_fake${fires.length}` });
       }

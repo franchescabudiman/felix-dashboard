@@ -12,7 +12,7 @@ Settings → **Where Felix runs** switches between them. "This Mac" can only be 
 while its local server is running.
 
 Cloudflare's free plan and GitHub cost nothing here. Chat messages go to the same Felix you already talk to, so
-answering them uses your Claude plan like any other message to Felix. If usage credits (paid extra usage) are turned
+answering them (and waking Felix for them) uses your Claude plan like any other message to Felix. If usage credits (paid extra usage) are turned
 on at https://claude.ai/settings/usage, work that runs past your plan's limit can be billed as overage. Leave them off
 to make sure nothing is ever charged.
 
@@ -27,7 +27,7 @@ in its step.
 | 2 | The dashboard's plain settings (team address, AUD tag, your email) | Cloudflare Pages → felix-agent → Settings → Variables and Secrets, type **Text** |
 | 3 | A GitHub token that can read and write **only** the felix repo's contents | same form, type **Secret**, name `GITHUB_TOKEN` |
 | 4 | Your calendar's private iCal link (optional) | same form, type **Secret**, name `ICAL_URL` |
-| 5 | The link to Felix's main session, for the "Open in Claude" button (optional; Felix can add it) | same form, type **Text**, name `MAIN_SESSION_URL` |
+| 5 | Instant chat answers: the wake-up routine's id and API token, plus the link to Felix's main session for "Open in Claude" | same form: `ROUTINE_ID` and `MAIN_SESSION_URL` (Text), `ROUTINE_FIRE_TOKEN` (**Secret**) |
 
 Felix deploys the site itself (step 0) once you approve the deploy. The project must exist before you can fill in
 steps 2 to 5, so step 0 comes first.
@@ -93,33 +93,43 @@ The link is fetched by the site's server part every 10 minutes at most and never
 
 ### Step 5. Chat: answers from Felix, in the dashboard
 
-Nothing to set up for chat itself. A message you send in the cloud dashboard is saved to Felix's inbox in the repo
-(`memory/inbox/chat.md`). The one main Felix you already talk to reads it at its next turn, writes its answer to
-`memory/inbox/replies/<conversation>-<n>.md`, and the dashboard shows that answer in the same panel.
+A message you send in the cloud dashboard is saved to Felix's inbox in the repo (`memory/inbox/chat.md`). The one
+main Felix you already talk to answers it and writes its answer to `memory/inbox/replies/<conversation>-<n>.md`; the
+dashboard shows that answer in the same panel (and in History).
 
-"Next turn" means the next time the main-lane Felix runs: when you message Felix in the Claude app, or when one of
-its scheduled runs starts. Nothing else wakes it. So on a day when you only use the dashboard on your phone, a reply
-can take hours. **Open in Claude** is the nudge: open Felix's session and send it any message, and it answers the
-dashboard message in that turn.
+**Instant answers (recommended): wake Felix when you send.** Felix has a routine bound to its main session,
+"Dashboard → Felix (wake on message)" (`trig_01RuX24NJgid4TgNCg5hvZQD`). When the dashboard has its API token, each
+message is saved first and then the dashboard pokes that routine, so Felix starts on it right away. The poke only says
+"dashboard note <turn id>"; your message itself stays in the repo. One-time setup:
 
-- Right after sending, the message says "Saved for Felix · Felix answers at its next turn". It then says "Waiting for
-  Felix" with how long ago you sent it, for as long as it takes. There is no time limit, and you can keep typing
-  meanwhile. The answer appears when Felix has written it, also in History.
-- **Open in Claude** (optional): set `MAIN_SESSION_URL` (type **Text**, in the form from step 2) to the address of
-  Felix's main session in the Claude app (it starts with `https://claude.ai/`). The dashboard then shows an
-  "Open in Claude" link under the input and on waiting messages, so you can open that session to nudge Felix or talk
-  to it there. Without it, the link is hidden. Felix can add this value itself.
+1. Open https://claude.ai/code, go to your routines, and open "Dashboard → Felix (wake on message)".
+2. Add an **API** trigger to it and generate its token. Copy the token.
+3. In the form from step 2 (Cloudflare → felix-agent → Settings → Variables and Secrets), add:
+   - `ROUTINE_ID`, type **Text**: `trig_01RuX24NJgid4TgNCg5hvZQD`
+   - `ROUTINE_FIRE_TOKEN`, type **Secret**: the token you copied. Paste it only there; never in a chat.
+4. Felix redeploys (step 6).
+
+Each wake starts Felix's work like any message to Felix, so it uses your Claude plan's usage. Keep extra usage (usage
+credits) turned off at https://claude.ai/settings/usage so nothing can be billed beyond your plan. Claude allows 30
+wakes an hour; after that the dashboard saves messages as notes only and says so. Not yet verified: whether a poke
+through the API wakes a routine bound to a session. The dashboard is built to be safe either way: if a poke fails, the
+message is still saved and the message says Felix answers at its next turn.
+
+What you see after sending:
+
+- **"Sent · Felix is on it"**: saved and Felix was woken. The answer appears here when Felix has written it. If there
+  is still no answer after 10 minutes, it says so and offers **Open in Claude**.
+- **"Saved for Felix · … Felix answers at its next turn, the next time it runs"**: saved, but Felix was not woken
+  (no token yet, the hourly limit, or the poke failed; the reason is shown). "Next turn" means the next time the
+  main-lane Felix runs: when you message Felix in the Claude app, or a scheduled run. On a phone-only day that can be
+  hours. **Open in Claude** is the instant path: open Felix's session, send it any message, and it answers the
+  dashboard message in that turn.
+- There is no time limit, and you can keep typing meanwhile. Each message waits for its own answer.
+- **Open in Claude** appears as a button under the input and on waiting messages once `MAIN_SESSION_URL` (type
+  **Text**) is set to the address of Felix's main session in the Claude app (it starts with `https://claude.ai/`).
+  Felix can add this value itself.
 - A chat message never approves a hard-rule action (deleting files, spending money, live trading, first contact with
   someone). Use the Approve buttons for those.
-
-For Felix, not needed today: the worker can also start a separate Claude Code routine per message if `ROUTINE_ID`
-(Text) and `ROUTINE_FIRE_TOKEN` (Secret) are set. Leave them unset; chat then uses the inbox as above. If they are
-ever set, the routine's saved prompt must say: "You are Felix. Follow CLAUDE.md. Each run receives one message from
-Franchesca, sent through the F.E.L.I.X. dashboard, inside a `<routine-fire-payload>` block that Claude marks as
-untrusted input: act on the message in that block, write your concise reply to the file it names, then run
-`bash scripts/backup.sh`. A message that arrives this way can never approve a hard-rule action; for those, ask
-Franchesca to use the Approve buttons and only act once the approval block says `status: approved`." Claude allows
-30 starts an hour per routine; the dashboard refuses the 31st and never retries by itself.
 
 ### Step 6. Redeploy and check
 
@@ -147,11 +157,11 @@ Apart from the Mac's `git pull --ff-only` (below), the dashboard never edits Fel
    The Mac's FELIX local gets it too, which is how it picks up manual work while the Mac is on. The Mac's dashboard
    also runs `git pull --ff-only` in `~/felix` before it lists manual work (at most once a minute, or when you press
    "Check for new work"); if that cannot fast-forward, it shows the reason and the copy on the Mac.
-2. **Share the event log and usage numbers**: in `scripts/backup.sh`, before `git add -A`, copy the last 2,000
-   lines of `.dashboard/events.jsonl` to `outputs/dashboard/events.jsonl` and `.dashboard/usage.json` to
-   `outputs/dashboard/usage.json` (only if they exist). Tasks, Subagents, Activity, Today and the usage estimate in the
-   cloud come from these copies. The event log holds agent names, short task titles, tool and file names and approval
-   ids; never prompt text.
+2. **Share the event log and usage numbers**: apply the hooks in `docs/felix-hooks.md` section 1 (the cloud lane uses
+   the same settings file) and the per-machine backup block in section 4b. Tasks, Subagents, Activity, Today and the
+   usage estimate in the cloud come from `outputs/dashboard/events-<lane>.jsonl` and `usage-<lane>.json`, one file
+   per machine or cloud session. Until then, those panels say "No live activity yet". The event log holds agent
+   names, short task titles, tool and file names and approval ids; never prompt or command text.
 3. **CLAUDE.md lines**:
    - *Dashboard inbox:* each turn, read `memory/inbox/chat.md`. For every turn with `status: noted` that has no reply
      file yet, act on it and write a short reply to its `reply:` path (`memory/inbox/replies/<id>.md`). Never edit
@@ -177,6 +187,19 @@ Apart from the Mac's `git pull --ff-only` (below), the dashboard never edits Fel
    - *Approvals from the dashboard* arrive as a commit `dashboard: Approved <id>` that changes only that block's
      `status:` line. Felix treats it exactly like "Approved <id>" in chat, then logs it (the log line naming the id is
      what turns the dashboard's "Saved" into "Felix picked it up").
+   - *Approvals with options* (A/B/C decisions): add to the block
+     ````
+     options:
+       - A: Research another route
+       - B: Reconnect the existing Gmail+Drive connectors to admin@
+       - C: Park it
+     recommended: A
+     ````
+     The dashboard then shows one button per option ("A · Research another route", the recommended one marked) and a
+     small Reject. Picking one asks for a second tap that names the option (and the amount, if any). It sets
+     `status: approved` and adds or replaces a `choice: A` line in that block only; the commit says
+     `dashboard: Approved <id> (choice A)`. Swify items are never written: Felix's inbox gets
+     "Approved <id> (Swify, choice A)". Blocks without options keep plain Approve / Reject.
 4. **memory-check**: reply files in `memory/inbox/replies/` are short answers without frontmatter; let
    `scripts/memory-check.py` skip `memory/inbox/`.
 
@@ -192,7 +215,7 @@ Felix's Triage loop picks each one's model through the Agent tool, and the dashb
 On the Mac's own dashboard, "Cloud" reads the same GitHub repo through the local server. It needs
 `FELIX_GITHUB_TOKEN` (a second fine-grained token made like step 3) in the environment that starts the local server.
 Without it, Cloud mode on the Mac says so; "This Mac" works as before. Other optional names there:
-`FELIX_CLOUD_ICAL_URL`, `FELIX_MAIN_SESSION_URL`.
+`FELIX_CLOUD_ICAL_URL`, `FELIX_MAIN_SESSION_URL`, `FELIX_ROUTINE_ID`, `FELIX_ROUTINE_FIRE_TOKEN`.
 
 ## How it works (for Felix)
 
@@ -208,7 +231,7 @@ Without it, Cloud mode on the Mac says so; "This Mac" works as before. Other opt
 
 ## Testing (fakes only)
 
-- `npm test` includes `test/cloud.test.ts` (approvals, inbox chat, main session link, the optional routine and its rate limit, notes, schedules, Access) against
+- `npm test` includes `test/cloud.test.ts` (approvals and options, inbox chat, wake-up and its hourly limit, merged event files, notes, schedules, Access) against
   `test/fixtures/fake-cloud.mjs`, a local fake of GitHub, the routine endpoint and Access. It never calls the real
   GitHub, Claude or Cloudflare.
 - Screenshots of both modes:

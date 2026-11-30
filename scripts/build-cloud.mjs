@@ -18,7 +18,7 @@ const TYPES = {
 
 if (!process.argv.includes("--skip-next")) {
   fs.rmSync(site, { recursive: true, force: true });
-  execFileSync("npx", ["next", "build"], { cwd: root, stdio: "inherit", env: { ...process.env, FELIX_TARGET: "cloud", NEXT_PUBLIC_FELIX_DATA: "real" } });
+  execFileSync("npx", ["next", "build"], { cwd: root, stdio: "inherit", env: { ...process.env, FELIX_TARGET: "cloud" } });
 }
 const assets = {};
 const walk = (dir) => {

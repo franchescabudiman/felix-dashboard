@@ -1,5 +1,5 @@
 "use client";
-import { ChevronDown, ChevronLeft, Clock, Plus } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronLeft, Clock, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { conversations, useSource } from "@/data";
 import type { Conversation } from "@/data";
@@ -33,9 +33,10 @@ interface Props {
   onRetry: (text: string) => void;
 }
 
+/** A clear button, on its own line: opening Felix in Claude is the instant path while a message waits. */
 const SessionLink = ({ href, text = "Open session" }: { href: string; text?: string }) => (
-  <a href={href} target="_blank" rel="noopener noreferrer" className="ml-1.5 whitespace-nowrap text-accent-text underline decoration-line-strong underline-offset-4 hover:text-ink">
-    {text}
+  <a href={href} target="_blank" rel="noopener noreferrer" className="mt-2 flex h-8 w-fit items-center gap-1.5 rounded-lg border border-line-strong px-3 text-[13px] text-ink transition-colors hover:bg-hover">
+    {text} <ArrowUpRight width={14} height={14} aria-hidden />
   </a>
 );
 

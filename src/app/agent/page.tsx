@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { toHtml } from "@/components/knowledge/note-html";
-import { SavedText } from "@/components/home/Cards";
+import { OptionList, SavedText, willDo } from "@/components/home/Cards";
 import { activity, approvals, schedules, stats, tasks, useSource } from "@/data";
 import type { Approval, ManualWork, Task } from "@/data";
 import { emit } from "@/data/source";
@@ -63,12 +63,14 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
   const [step, setStep] = useState<"idle" | "review" | "confirm">("idle");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [choice, setChoice] = useState<string>();
   const money = a.amount ? `$${a.amount.toLocaleString("en-US")}` : "";
+  const open = !a.sending && !a.unsent && !a.saved;
   const decide = async (d: "approved" | "rejected", resend = false) => {
     setBusy(true);
     setErr("");
     try {
-      onSent({ id: a.id, text: await approvals.decide(a.id, d, resend) });
+      onSent({ id: a.id, text: await approvals.decide(a.id, d, resend, d === "approved" && !resend ? choice : undefined) });
     } catch (e) {
       setErr((e as Error).message); // a failed send also comes back on the refreshed item as unsent
     } finally {
@@ -86,7 +88,7 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
       <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-[15px] font-medium">{a.title}</h3>
-          <p className="mt-0.5 text-[13px] text-ink-3">{step === "confirm" ? `Will do: ${a.action}` : a.details}</p>
+          <p className="mt-0.5 text-[13px] text-ink-3">{step === "confirm" ? `Will do: ${willDo(a, choice)}` : a.details}</p>
           {a.sending && <p role="status" className="mt-1 text-[12.5px] text-accent-text">Sending to Felix. The reply goes to History.</p>}
           {a.saved && <p role="status" className="mt-1 text-[12.5px] text-accent-text"><SavedText a={a} /></p>}
           {problem && <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{problem}</p>}
@@ -102,6 +104,11 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
               <button type="button" onClick={() => setStep("idle")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Cancel</button>
               <button type="button" disabled={busy} onClick={() => decide("approved")} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] hover:bg-white disabled:opacity-60">{money ? `Confirm · ${money}` : "Confirm"}</button>
             </>
+          ) : a.options?.length ? (
+            <>
+              <button type="button" aria-expanded={step === "review"} onClick={() => setStep(step === "review" ? "idle" : "review")} className="h-[30px] px-2 text-[13px] text-ink-2 transition-colors hover:text-ink">Review</button>
+              <button type="button" disabled={busy} onClick={() => decide("rejected")} className="h-[30px] px-2 text-[13px] text-ink-3 transition-colors hover:text-ink disabled:opacity-60">Reject</button>
+            </>
           ) : (
             <>
               <button type="button" aria-expanded={step === "review"} onClick={() => setStep(step === "review" ? "idle" : "review")} className="h-[30px] px-2 text-[13px] text-ink-2 transition-colors hover:text-ink">Review</button>
@@ -111,6 +118,11 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
           )}
         </div>
       </div>
+      {open && step !== "confirm" && !!a.options?.length && (
+        <div className="mt-3">
+          <OptionList a={a} disabled={busy} onPick={(k) => { setChoice(k); setStep("confirm"); }} />
+        </div>
+      )}
       {step === "review" && <Review a={a} />}
     </section>
   );
@@ -279,7 +291,7 @@ export default function AgentPage() {
   };
   const onMac = modeOf(useSettings(), "approvals") !== "cloud";
   const { data: all, error } = useSource(() => tasks.list(), "tasks");
-  const { data: st } = useSource(() => stats.today(), "stats");
+  const { data: st, error: stErr } = useSource(() => stats.today(), "stats");
   const [tab, setTab] = useState<"Running" | "Queued" | "History">("Running");
   const [picked, setPicked] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -300,8 +312,7 @@ export default function AgentPage() {
   return (
     <div className="mx-auto w-full max-w-[1143px] flex-1 px-[18px] pb-8 pt-3 md:px-10">
       <h1 className="text-[22px] font-semibold tracking-tight">Agent</h1>
-      <p className="mt-0.5 text-[14px] text-ink-2">{all ? `${running} running · ${pending?.length ?? 0} waiting on you` : " "}</p>
-      {error && <p className="mt-6 text-[13px] text-ink-3">{error.message} Turn on Demo data in Settings to look around.</p>}
+      <p className="mt-0.5 text-[14px] text-ink-2">{all ? `${running} running · ${pending?.filter((a) => !a.saved).length ?? 0} waiting on you` : pending ? `${pending.filter((a) => !a.saved).length} waiting on you` : " "}</p>
       {noticeText && <p role="status" className="mt-3 text-[13px] text-accent-text">{noticeText}</p>}
 
       <div className="mt-5 grid gap-[17px] md:grid-cols-[minmax(0,1fr)_450px]">
@@ -333,12 +344,13 @@ export default function AgentPage() {
               {shown.map((t) => <TaskRow key={t.id} t={t} active={t.id === current?.id} onPick={() => setPicked(t.id)} onSent={setNotice} />)}
             </ul>
             {all && shown.length === 0 && <p className="border-t border-line pt-3 text-[13px] text-ink-3">Nothing here.</p>}
+            {error && <p className="border-t border-line pt-3 text-[13px] text-ink-3">{error.message}</p>}
           </section>
         </div>
 
         <div className="flex flex-col gap-[17px]">
-          <Card title={`Activity · ${current?.topic ?? current?.name ?? ""}`}>
-            {log?.length === 0 && <p className="text-[13px] text-ink-3">No steps yet.</p>}
+          <Card title={current ? `Activity · ${current.topic ?? current.name}` : "Activity"}>
+            {log?.length === 0 && <p className="text-[13px] text-ink-3">{current ? "No steps yet." : "No tasks yet."}</p>}
             <ol className="flex flex-col gap-2.5">
               {log?.map((e, i) => {
                 const newest = i === log.length - 1;
@@ -355,6 +367,7 @@ export default function AgentPage() {
           </Card>
           <Scheduled />
           <Card title="Today">
+            {stErr && <p className="text-[13px] text-ink-3">{stErr.message}</p>}
             <div className="grid grid-cols-3 gap-2">
               {st && ([[String(st.tasksDone), "Tasks done"], [String(st.approvals), "Approvals"], [`${Math.floor(st.minutesSaved / 60)}h ${st.minutesSaved % 60}m`, "Saved, est."]] as const).map(([v, l]) => (
                 <div key={l}>

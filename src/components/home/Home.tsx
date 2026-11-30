@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { conversations, useSource } from "@/data";
+import { modeOf, useSettings } from "@/lib/settings";
 import type { Conversation } from "@/data";
 import { Orb, type OrbState } from "@/components/orb/Orb";
 import { ApprovalCard, SubagentsCard, UpNextCard } from "./Cards";
@@ -197,6 +199,8 @@ export function Home() {
 
   const hasConvo = messages.length > 0;
   const { data: mainSession } = useSource(() => conversations.sessionLink(), "conversations");
+  // Voice is not built yet (Phase 4): its mic demo and "Hey Felix" hint only show with Demo data.
+  const voiceDemo = modeOf(useSettings(), "conversations") === "mock";
   const shown = forced ?? orbState;
 
   return (
@@ -226,34 +230,29 @@ export function Home() {
             busy={streaming}
             listening={listening}
             onSend={(t) => send(t)}
-            onMic={toggleMic}
+            onMic={voiceDemo ? toggleMic : undefined}
             onHistory={() => {
               setView("history");
               setOpen(true);
             }}
           />
         </div>
-        <p className="mt-[9px] text-center text-[12px] text-ink-3">
+        <div className="mt-[9px] flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-[12px] text-ink-3">
           <span className="hidden md:inline">
-            Say “Hey Felix” or press <kbd className="ml-0.5 rounded border border-line-strong px-1.5 py-px font-mono text-[10px] text-ink-2">⌘K</kbd>
+            {voiceDemo ? "Say “Hey Felix” or press" : "Press"} <kbd className="ml-0.5 rounded border border-line-strong px-1.5 py-px font-mono text-[10px] text-ink-2">⌘K</kbd>
           </span>
-          {mainSession && (
-            <>
-              <span aria-hidden className="hidden md:inline"> · </span>
-              <a href={mainSession} target="_blank" rel="noopener noreferrer" className="text-ink-2 underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink">
-                Open in Claude
-              </a>
-            </>
-          )}
           {hasConvo && !open && (
-            <>
-              <span aria-hidden className="hidden md:inline"> · </span>
-              <button type="button" onClick={() => setOpen(true)} className="text-ink-2 underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink">
-                Show conversation
-              </button>
-            </>
+            <button type="button" onClick={() => setOpen(true)} className="text-ink-2 underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink">
+              Show conversation
+            </button>
           )}
-        </p>
+          {mainSession && (
+            // The instant path to Felix: its main session in the Claude app.
+            <a href={mainSession} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong px-3 text-[13px] text-ink transition-colors hover:bg-hover">
+              Open in Claude <ArrowUpRight width={14} height={14} aria-hidden />
+            </a>
+          )}
+        </div>
       </div>
 
       <div className="mx-auto mt-2 grid w-full max-w-[1060px] shrink-0 grid-cols-1 gap-[13px] md:mt-[28px] md:gap-3.5 md:grid-cols-[1fr_1fr_1.25fr]">

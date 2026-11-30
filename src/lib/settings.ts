@@ -25,8 +25,8 @@ export interface Settings {
 export type Where = "cloud" | "mac";
 
 const DEFAULTS: Settings = {
-  // Knowledge reads Felix's real graph already; the other panels are wired in Phase 3.
-  live: process.env.NEXT_PUBLIC_FELIX_DATA === "real" ? [...PANELS] : ["knowledge"],
+  // Every panel reads Felix's live data unless Demo data is switched on in Settings.
+  live: [...PANELS],
   voiceOn: true,
   wakeWord: true,
   pushToTalk: "Right Option",
@@ -36,7 +36,8 @@ const DEFAULTS: Settings = {
   where: "cloud",
 };
 
-const KEY = "felix.settings.v2";
+// v3: live data everywhere by default. Settings saved by older versions (which could keep demo panels on) are ignored.
+const KEY = "felix.settings.v3";
 const listeners = new Set<() => void>();
 let current: Settings = DEFAULTS;
 let loaded = false;

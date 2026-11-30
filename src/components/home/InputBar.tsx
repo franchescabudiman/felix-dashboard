@@ -6,7 +6,8 @@ interface Props {
   busy: boolean;
   listening: boolean;
   onSend: (text: string) => void;
-  onMic: () => void;
+  /** Hidden when undefined (voice is demo-only until Phase 4). */
+  onMic?: () => void;
   /** ArrowUp on an empty box: open past conversations. */
   onHistory: () => void;
 }
@@ -44,7 +45,7 @@ export const InputBar = forwardRef<HTMLInputElement, Props>(function InputBar({ 
         spellCheck={false}
         className="min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-3 focus-visible:outline-none"
       />
-      <button
+      {onMic && <button
         type="button"
         onClick={onMic}
         aria-label={listening ? "Stop listening" : "Speak to Felix"}
@@ -52,7 +53,7 @@ export const InputBar = forwardRef<HTMLInputElement, Props>(function InputBar({ 
         className={`grid h-9 w-9 place-items-center rounded-lg transition-colors duration-200 ${listening ? "text-accent-text" : "text-ink-3 hover:text-ink"}`}
       >
         <Mic width={16} height={16} strokeWidth={1.6} aria-hidden />
-      </button>
+      </button>}
       <button
         type="submit"
         aria-label="Send"

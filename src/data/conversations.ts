@@ -132,32 +132,36 @@ const real: ConversationsSource = {
   },
 };
 
-interface Sent { state: "working" | "noted"; turn: { id: string; n: number; sessionUrl?: string }; warning?: string }
+interface Sent { state: "woke" | "noted"; turn: { id: string; n: number }; why?: string }
 
 const sessionLink = () => getJson<{ mainSessionUrl: string | null }>("/api/cloud/chat/config").then((c) => c.mainSessionUrl);
 const OPEN_IN_CLAUDE = "Open in Claude";
 
 /**
- * Cloud transport. The message is saved to Felix's inbox in the repo (memory/inbox/chat.md). By default it goes to the
- * one main-lane Felix, which answers at its next turn by writing memory/inbox/replies/<conversation>-<n>.md; this page
- * checks for that file (GitHub reads, never the model) and shows it when it appears. There is no time limit: until the
- * reply exists it says "Waiting for Felix" and how long ago it was sent, and the input is free for more messages.
- * If ROUTINE_ID and ROUTINE_FIRE_TOKEN are set on the worker, each message instead starts its own routine session.
- * Seam: a transport that streams from a live cloud session can replace this function; the interface stays the same.
+ * Cloud transport. The message is saved to Felix's inbox in the repo (memory/inbox/chat.md) for the one main-lane Felix,
+ * which answers by writing memory/inbox/replies/<conversation>-<n>.md. If the worker could wake Felix (its routine
+ * trigger), it says "Felix is on it"; otherwise Felix answers at its next turn. Either way this page checks for the reply
+ * file (GitHub reads, never the model) every 15 s while visible, with no time limit, and shows it when it appears.
+ * The input is free meanwhile. Seam: a live streaming transport can replace this function; the interface stays the same.
  */
 async function* cloudAsk(message: string, signal?: AbortSignal, conversationId = "default"): AsyncGenerator<ChatEvent> {
   yield { t: "status", text: "Sending to Felix…" };
   const [r, main] = await Promise.all([postJson<Sent>("/api/cloud/chat/send", { message, conversationId }), sessionLink().catch(() => null)]);
   emit("conversations");
-  const routine = r.state === "working";
   const sent = Date.now();
-  const link = routine ? { href: r.turn.sessionUrl } : main ? { href: main, linkText: OPEN_IN_CLAUDE } : {};
-  yield {
-    t: "status", waiting: true, ...link,
-    text: routine ? `Felix is working on it.${r.warning ? ` ${r.warning}` : ""}` : "Saved for Felix · Felix answers at its next turn.",
+  const link = main ? { href: main, linkText: OPEN_IN_CLAUDE } : {};
+  const now = main ? " For an answer now, open Felix in Claude." : "";
+  const status = (): ChatStatus => {
+    const ago = formatAgo(Date.now() - sent);
+    if (r.state === "woke") {
+      return Date.now() - sent < 10 * 60_000
+        ? { t: "status", waiting: true, ...link, text: `Sent · Felix is on it (sent ${ago}). The answer appears here.` }
+        : { t: "status", waiting: true, ...link, text: `Waiting for Felix · sent ${ago}. Felix was woken but has not answered yet.${now}` };
+    }
+    return { t: "status", waiting: true, ...link, text: `Saved for Felix · sent ${ago}. ${r.why ? `${r.why} ` : ""}Felix answers at its next turn, the next time it runs.${now}` };
   };
-  const until = routine ? sent + 20 * 60_000 : Infinity;
-  while (Date.now() < until) {
+  yield status();
+  for (;;) {
     await sleep(15_000, signal);
     if (document.visibilityState === "hidden") continue;
     const q = `conversation=${encodeURIComponent(conversationId)}&n=${r.turn.n}`;
@@ -167,9 +171,8 @@ async function* cloudAsk(message: string, signal?: AbortSignal, conversationId =
       yield reply;
       return;
     }
-    if (!routine) yield { t: "status", waiting: true, ...link, text: `Waiting for Felix · sent ${formatAgo(Date.now() - sent)}. Felix answers at its next turn.` };
+    yield status();
   }
-  throw Object.assign(new Error("No reply yet. Felix may still be working; the answer will show in History."), { href: r.turn.sessionUrl, retry: true });
 }
 
 const cloud: ConversationsSource = {

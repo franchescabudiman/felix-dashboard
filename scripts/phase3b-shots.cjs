@@ -29,7 +29,7 @@ const settle = (page) => page.waitForTimeout(1500);
     });
     // Signed in through (fake) Cloudflare Access: the cookie every request carries, service worker included.
     if (mode === "cloud") await ctx.addCookies([{ name: "CF_Authorization", value: arg4, url: base }]);
-    await ctx.addInitScript(([live, where]) => localStorage.setItem("felix.settings.v2", JSON.stringify({ live, where })), [PANELS, mode]);
+    await ctx.addInitScript(([live, where]) => localStorage.setItem("felix.settings.v3", JSON.stringify({ live, where })), [PANELS, mode]);
     const page = await ctx.newPage();
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

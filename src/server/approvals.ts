@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Approval } from "../data/types.ts";
 import { denied, felixDir, httpError, readDash, realInside, writeAtomic, writeDash } from "./felix-dir.ts";
 
-import { BLOCKER_FILES, ID_RE, parseBlocks, setStatus, toApproval, type Decision, type Origin, type RealApproval } from "./parse.ts";
+import { BLOCKER_FILES, ID_RE, checkChoice, decisionText, parseBlocks, setStatus, toApproval, type Decision, type Origin, type RealApproval } from "./parse.ts";
 
 export { BLOCKER_FILES, ID_RE, parseBlocks, setStatus, toApproval, type Block, type Decision, type Origin, type RealApproval } from "./parse.ts";
 
@@ -23,7 +23,7 @@ export async function loadApprovals(): Promise<{ items: RealApproval[]; invalid:
   for (const origin of Object.keys(BLOCKER_FILES) as Origin[]) {
     for (const b of parseBlocks(await readBlockers(origin))) {
       if (!b.fields.id || !ID_RE.test(b.fields.id) || !b.fields.status) invalid++;
-      else items.push(toApproval(b.fields, origin));
+      else items.push(toApproval(b.fields, origin, b.options));
     }
   }
   return { items, invalid };
@@ -42,7 +42,7 @@ export async function findApproval(id: string): Promise<RealApproval> {
  * "sending": Felix is working on it (pid = this server); "sent": the run ended with no error; "unsent": it failed.
  */
 const SENT = "sent-approvals.json";
-export interface SentRecord { decision: Decision; created: string; state: "sending" | "sent" | "unsent"; at: string; pid: number; error?: string }
+export interface SentRecord { decision: Decision; choice?: string; created: string; state: "sending" | "sent" | "unsent"; at: string; pid: number; error?: string }
 type Sent = Record<string, SentRecord>;
 
 export async function readSent(): Promise<Sent> {
@@ -81,9 +81,9 @@ export async function visibleApprovals() {
 
 let writing: Promise<unknown> = Promise.resolve();
 /** Saves one record. Writes run one at a time so two updates never drop each other. */
-function mark(a: RealApproval, decision: Decision, state: SentRecord["state"], error?: string) {
+function mark(a: RealApproval, decision: Decision, state: SentRecord["state"], error?: string, choice?: string) {
   const p = writing.then(async () => {
-    const r: SentRecord = { decision, created: a.created, state, at: new Date().toISOString(), pid: process.pid, ...(error ? { error } : {}) };
+    const r: SentRecord = { decision, ...(choice ? { choice } : {}), created: a.created, state, at: new Date().toISOString(), pid: process.pid, ...(error ? { error } : {}) };
     await writeDash(SENT, { ...(await readSent()), [a.id]: r });
   });
   writing = p.catch(() => {});
@@ -103,25 +103,28 @@ export async function decide(
   decision: Decision,
   claim: () => Promise<{ send(message: string): Promise<{ ended: Promise<string | undefined> }>; release(): void }>,
   resend = false,
+  choice?: unknown,
 ) {
   const a = await findApproval(id);
   const r = recordFor(await readSent(), a);
   if (r?.state === "sending") throw httpError(409, `${id} is being sent to Felix right now.`);
   if (r?.state === "sent") throw httpError(409, `${id} was already sent to Felix (${r.decision}).`);
   if (resend && !(r?.state === "unsent" && r.decision === decision)) throw httpError(409, `There is no failed send of ${id} to repeat.`);
+  // An approval with options is approved by picking one; a resend repeats the choice already saved.
+  const picked = resend ? r?.choice : checkChoice(a.options ?? [], decision, choice);
   const rewrite = a.origin === "felix" && !resend;
   if (rewrite && a.status !== "pending") throw httpError(409, `${id} is already ${a.status}, not pending.`);
   if (a.origin === "swify" && a.status !== "pending") throw httpError(409, `${id} is already ${a.status} in Swify's file.`);
   const runner = await claim();
-  const word = decision === "approved" ? "Approved" : "Rejected";
+  const told = decisionText(id, decision, a.origin, picked);
   try {
-    await mark(a, decision, "sending");
+    await mark(a, decision, "sending", undefined, picked);
     if (rewrite) {
       const file = await realInside(BLOCKER_FILES.felix);
       if (!file) throw httpError(404, "Felix's blockers file is missing.");
       // latin1 maps every byte to one char and back, so untouched bytes are written back exactly.
       const raw = await fs.readFile(file, "latin1");
-      await writeAtomic(file, Buffer.from(setStatus(raw, id, decision), "latin1"));
+      await writeAtomic(file, Buffer.from(setStatus(raw, id, decision, picked), "latin1"));
     }
   } catch (e) {
     runner.release();
@@ -129,18 +132,18 @@ export async function decide(
   }
   let ended: Promise<string | undefined>;
   try {
-    ({ ended } = await runner.send(a.origin === "felix" ? `${word} ${id}` : `${word} ${id} (Swify)`));
+    ({ ended } = await runner.send(told));
   } catch (e) {
     const msg = failed(a, "Felix was not told.", (e as Error).message);
-    const saved = await mark(a, decision, "unsent", msg).then(() => true, () => false);
+    const saved = await mark(a, decision, "unsent", msg, picked).then(() => true, () => false);
     throw Object.assign(httpError(502, msg), saved ? { resend: true } : {});
   }
   // "sent" only once the run is over with no error; a late failure brings the item back as unsent.
   const settled = ended.then(async (err) => {
-    await mark(a, decision, err ? "unsent" : "sent", err && failed(a, "Felix did not finish.", err));
+    await mark(a, decision, err ? "unsent" : "sent", err && failed(a, "Felix did not finish.", err), picked);
     return !err;
   }).catch(() => false);
-  return { approval: a, settled };
+  return { approval: a, settled, told };
 }
 
 /** Markdown of an approval's details_path: must be a .md file inside Felix's folder, never a secrets folder. */
