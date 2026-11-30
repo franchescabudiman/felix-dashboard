@@ -402,7 +402,7 @@ async function shared(gh: GitHub, re: RegExp) {
 
 async function log(gh: GitHub) {
   const texts = await shared(gh, EVENT_FILE);
-  if (!texts.length) throw httpError(404, NO_EVENTS);
+  if (!texts.length) return { missing: NO_EVENTS }; // a calm empty state, not an error (no red console noise)
   const events = texts.flatMap(parseLines).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
   const { lastEvent: _l, ...d } = derive(events);
   // Approvals decided here today, too (the Mac logs its own as events).
@@ -421,7 +421,7 @@ async function usage(gh: GitHub) {
     }
   });
   const s = snaps.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0];
-  if (!s) throw httpError(404, "No usage numbers in the cloud yet: they come from the Mac's Claude Code status line.");
+  if (!s) return { missing: "No usage numbers in the cloud yet: they come from the Mac's Claude Code status line." };
   return { ...fromSnapshot(s), estimated: true }; // always an estimate here: a copy from the last backup
 }
 
@@ -441,7 +441,7 @@ async function health(gh: GitHub, env: Env) {
       return invalid ? { ok: false, reason: `${invalid} job${invalid === 1 ? "" : "s"} in schedules.json could not be read.` } : { ok: true, reason: `${entries.length} job${entries.length === 1 ? "" : "s"}. Felix creates each cloud task at its next turn.` };
     }),
     safe(async () => (env.ICAL_URL ? (await calendar(env, 1), { ok: true, reason: "Calendar link set as a cloud secret." }) : { ok: false, reason: "Add the ICAL_URL secret (docs/cloud-deploy.md, step 4)." })),
-    safe(async () => (await usage(gh), { ok: true, reason: "Estimate from Felix's last backup, shown as est." })),
+    safe(async () => ("missing" in (await usage(gh)) ? { ok: false, reason: "No usage numbers in the cloud yet: they come from the Mac's Claude Code status line." } : { ok: true, reason: "Estimate from Felix's last backup, shown as est." })),
   ]);
   const routine = env.ROUTINE_ID && env.ROUTINE_FIRE_TOKEN;
   return {

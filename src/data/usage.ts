@@ -31,6 +31,12 @@ const mock: UsageSource = {
 const real: UsageSource = { current: () => getJson<Usage>("/api/usage") };
 
 // A copy of the Mac's last numbers, shared by Felix's backup; always shown as est.
-const cloud: UsageSource = { current: () => getJson<Usage>("/api/cloud/usage") };
+const cloud: UsageSource = {
+  async current() {
+    const r = await getJson<Usage & { missing?: string }>("/api/cloud/usage");
+    if (r.missing) throw new Error(r.missing);
+    return r;
+  },
+};
 
 export const usage = makeSource<UsageSource>("usage", { mock, real, cloud });

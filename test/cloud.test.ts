@@ -363,3 +363,24 @@ test("Cloudflare Access: signature, issuer, audience, expiry and email are all c
   assert.ok(certs() - n <= 1, "at most one refetch");
   await refused(req(fake.sign()), { ...env, ACCESS_TEAM_DOMAIN: "https://example.com" }, 503);
 });
+
+test("a fresh setup with no shared event log or usage: calm 'missing' answers (200), never errors", async () => {
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), "felix-bare-"));
+  fs.cpSync(path.join(FIXTURES, "felix"), bare, { recursive: true });
+  const other = await startFakeCloud({ root: bare });
+  try {
+    const get = async (route: string) => {
+      const res = await handleApi(new Request(`${SITE}/api/cloud${route}`), other.env());
+      return { status: res.status, json: await res.json() };
+    };
+    const log = await get("/log");
+    assert.deepEqual([log.status, log.json.missing], [200, "No live activity yet: Felix's activity log isn't switched on in the cloud."]);
+    const use = await get("/usage");
+    assert.equal(use.status, 200);
+    assert.match(use.json.missing, /No usage numbers in the cloud yet/);
+    const h = (await get("/health")).json;
+    assert.deepEqual([h.sources.tasks.ok, h.sources.usage.ok], [false, false]);
+  } finally {
+    await other.close();
+  }
+});

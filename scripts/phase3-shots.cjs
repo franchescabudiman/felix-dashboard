@@ -42,7 +42,7 @@ const settle = (page) => page.waitForTimeout(1500);
       await page.getByLabel("Private calendar link").fill(cal);
       await page.getByRole("button", { name: "Save" }).click();
       await page.getByText("Saved.").waitFor();
-      await page.locator("#calendar").getByText(/Linked to 127\.0\.0\.1:8765/).waitFor();
+      await page.locator("#calendar").getByText(`Linked to ${new URL(cal).host}`).waitFor();
     }
     await shot("settings");
     await page.locator("#calendar").scrollIntoViewIfNeeded();
@@ -56,7 +56,8 @@ const settle = (page) => page.waitForTimeout(1500);
     await page.waitForFunction(() => window.__orbStats && window.__orbStats().frames > 30, null, { timeout: 90000 });
     await page.getByText("Send 12 December invoices to Swify clients").waitFor();
     await page.getByText("Compare AI chip roadmaps").or(page.getByText("Draft 2 client replies")).first().waitFor();
-    if (!s.mobile) await page.getByText("Design review, v2").waitFor();
+    // The fixture calendar is dated late Nov 2026, so check that Up next lists events rather than one by name.
+    if (!s.mobile) await page.locator("section", { hasText: "Up next" }).locator("time").first().waitFor();
     await shot("home");
     await page.getByLabel("Ask Felix").fill("What is on my schedule today?");
     await page.keyboard.press("Enter");
@@ -75,7 +76,7 @@ const settle = (page) => page.waitForTimeout(1500);
     await page.getByText("Fix booking form validation").waitFor();
     await shot("agent");
     if (!s.mobile) {
-      await page.getByRole("button", { name: "New" }).click();
+      await page.getByRole("button", { name: "New", exact: true }).click();
       await page.getByLabel("What").fill("Morning briefing");
       await page.getByLabel("Time").fill("07:00");
       await page.getByRole("button", { name: "Add" }).click();
