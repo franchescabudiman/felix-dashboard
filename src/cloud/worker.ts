@@ -23,7 +23,7 @@ export interface Env extends GhEnv {
   MAIN_SESSION_URL?: string;
 }
 
-const SESSION_RE = /^https:\/\/claude\.ai\/[\w\-./?=&%]+$/;
+const SESSION_RE = /^https:\/\/claude\.ai\/(?!\/)[\w\-./?=&%]+$/;
 /** The main session link, only if it is a claude.ai address. */
 const mainSession = (env: Env) => (SESSION_RE.test(env.MAIN_SESSION_URL ?? "") ? env.MAIN_SESSION_URL! : null);
 

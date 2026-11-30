@@ -180,6 +180,7 @@ test("main session link: shown only when MAIN_SESSION_URL is a claude.ai address
   const MAIN = "https://claude.ai/code/session_main123";
   assert.deepEqual((await call("/chat/config")).json, { mainSessionUrl: null, routine: false });
   assert.equal((await call("/chat/config", { env: { MAIN_SESSION_URL: "https://evil.example/x" } })).json.mainSessionUrl, null);
+  assert.equal((await call("/chat/config", { env: { MAIN_SESSION_URL: "https://claude.ai//evil.example/x" } })).json.mainSessionUrl, null);
   assert.equal((await call("/chat/config", { env: { MAIN_SESSION_URL: MAIN } })).json.mainSessionUrl, MAIN);
   const r = await call("/chat/send", { body: { message: "Any news?", conversationId: "c5" }, env: { MAIN_SESSION_URL: MAIN } });
   assert.equal(r.json.state, "noted", "no routine: the message goes to the main lane's inbox");

@@ -97,6 +97,11 @@ Nothing to set up for chat itself. A message you send in the cloud dashboard is 
 (`memory/inbox/chat.md`). The one main Felix you already talk to reads it at its next turn, writes its answer to
 `memory/inbox/replies/<conversation>-<n>.md`, and the dashboard shows that answer in the same panel.
 
+"Next turn" means the next time the main-lane Felix runs: when you message Felix in the Claude app, or when one of
+its scheduled runs starts. Nothing else wakes it. So on a day when you only use the dashboard on your phone, a reply
+can take hours. **Open in Claude** is the nudge: open Felix's session and send it any message, and it answers the
+dashboard message in that turn.
+
 - Right after sending, the message says "Saved for Felix · Felix answers at its next turn". It then says "Waiting for
   Felix" with how long ago you sent it, for as long as it takes. There is no time limit, and you can keep typing
   meanwhile. The answer appears when Felix has written it, also in History.

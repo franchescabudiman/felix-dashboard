@@ -65,16 +65,20 @@ const settle = (page) => page.waitForTimeout(1500);
       await page.getByLabel("Ask Felix").fill("What is on my schedule today?");
       await page.keyboard.press("Enter");
       await page.getByText("Saved for Felix · Felix answers at its next turn.").waitFor();
-      assert.equal(await page.locator("section[aria-label=Conversation]").getByRole("link", { name: "Open in Claude" }).getAttribute("href"), "https://claude.ai/code/session_main_fake");
-      await page.getByText(/Waiting for Felix · sent/).waitFor({ timeout: 30000 });
-      await page.getByLabel("Ask Felix").fill("typing is free while waiting");
-      assert.equal(await page.getByRole("button", { name: /send/i }).isEnabled(), true);
-      await page.getByLabel("Ask Felix").fill("");
+      assert.equal(await page.locator("section[aria-label=Conversation]").getByRole("link", { name: "Open in Claude" }).first().getAttribute("href"), "https://claude.ai/code/session_main_fake");
+      // A second message while the first waits: each keeps its own slot and its own check for the reply.
+      await page.getByLabel("Ask Felix").fill("And tomorrow?");
+      await page.keyboard.press("Enter");
+      await page.getByText(/Waiting for Felix · sent/).nth(1).waitFor({ timeout: 30000 });
       await shot("home-chat-waiting");
       const inbox = await (await fetch(`${arg3}/_fake/file?path=memory/inbox/chat.md`)).text();
-      const reply = [...inbox.matchAll(/reply: (memory\/inbox\/replies\/\S+\.md)/g)].at(-1)[1];
-      await fetch(`${arg3}/_fake/commit`, { method: "POST", body: JSON.stringify({ path: reply, content: "Design review at 3:30 PM, then Pilates at 6:00 PM.\n" }) });
+      const [one, two] = [...inbox.matchAll(/reply: (memory\/inbox\/replies\/\S+\.md)/g)].slice(-2).map((m) => m[1]);
+      await fetch(`${arg3}/_fake/commit`, { method: "POST", body: JSON.stringify({ path: two, content: "Tomorrow is clear.\n" }) });
+      await fetch(`${arg3}/_fake/commit`, { method: "POST", body: JSON.stringify({ path: one, content: "Design review at 3:30 PM, then Pilates at 6:00 PM.\n" }) });
       await page.getByText("Design review at 3:30 PM, then Pilates at 6:00 PM.").waitFor({ timeout: 40000 });
+      await page.getByText("Tomorrow is clear.").waitFor({ timeout: 40000 });
+      const lines = (await page.locator("section[aria-label=Conversation] ol > li").allTextContents()).map((t) => t.trim());
+      assert.deepEqual(lines.slice(-4), ["What is on my schedule today?", "Design review at 3:30 PM, then Pilates at 6:00 PM.", "And tomorrow?", "Tomorrow is clear."]);
       await shot("home-chat-reply");
       await page.keyboard.press("Escape");
     }

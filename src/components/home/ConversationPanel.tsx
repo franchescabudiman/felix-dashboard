@@ -17,6 +17,8 @@ export interface Msg {
   linkText?: string;
   /** Set on a failed message that can be sent again (the user's text). */
   retry?: string;
+  /** The reply slot of one send, so a late reply lands under its own message. */
+  key?: number;
 }
 
 interface Props {

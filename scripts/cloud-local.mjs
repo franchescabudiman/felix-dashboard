@@ -17,6 +17,7 @@ http.createServer(async (req, res) => {
   const cookie = /(?:^|;\s*)CF_Authorization=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
   const headers = { ...req.headers, ...(cookie ? { "cf-access-jwt-assertion": cookie } : {}) };
   const r = await worker.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers, body }), env);
+  if (r.status >= 500) console.error(`${r.status} ${req.method} ${req.url}: ${await r.clone().text()}`); // test aid: path and plain error only
   res.writeHead(r.status, Object.fromEntries(r.headers));
   res.end(Buffer.from(await r.arrayBuffer()));
 }).listen(port, "127.0.0.1", () => console.log(`cloud worker on http://127.0.0.1:${port}`));

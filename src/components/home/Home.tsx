@@ -25,7 +25,11 @@ export function Home() {
   const panelWrap = useRef<HTMLDivElement>(null);
   const formWrap = useRef<HTMLDivElement>(null);
   const level = useRef(0);
+  /** The send that is still streaming (owns the input and the orb). */
   const abort = useRef<AbortController | null>(null);
+  /** Cloud messages already saved and waiting for their reply: each keeps its own poll until the reply lands. */
+  const polls = useRef(new Set<AbortController>());
+  const nextKey = useRef(0);
   const micTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const convoId = useRef(`c${Date.now()}`);
   const sendRef = useRef<(t: string, voice?: boolean) => void>(() => {});
@@ -73,37 +77,51 @@ export function Home() {
     return () => clearInterval(id);
   }, [orbState]);
 
+  /** Stops every reply this view is waiting for (leaving the conversation; History still gets them). */
+  const stopAll = useCallback(() => {
+    abort.current?.abort();
+    abort.current = null;
+    polls.current.forEach((c) => c.abort());
+    polls.current.clear();
+  }, []);
+
   useEffect(
     () => () => {
-      abort.current?.abort();
+      stopAll();
       if (micTimer.current) clearTimeout(micTimer.current);
     },
-    [],
+    [stopAll],
   );
 
   const send = useCallback(async (text: string, voice = false) => {
+    // Only a reply still streaming is stopped; messages already saved keep waiting for their own replies.
     abort.current?.abort();
     // "Approvals and retries" is a record, not a chat: a message typed while it is open starts a new conversation.
     if (convoId.current === ACTIONS_CONVERSATION) {
+      stopAll();
       convoId.current = `c${Date.now()}`;
       setMessages([]);
     }
     const ctl = new AbortController();
     abort.current = ctl;
+    const key = nextKey.current++;
     setView("chat");
     setOpen(true);
     setStreaming(true);
     setOrbState("thinking");
     let reply = "";
     let failed = false;
-    setMessages((m) => [...m, { role: "user", text }, { role: "felix", text: "" }]);
-    const patch = (p: Partial<Msg>) => setMessages((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, ...p } : x)));
+    setMessages((m) => [...m, { role: "user", text }, { role: "felix", text: "", key }]);
+    // Each send writes only to its own reply slot, however many messages come after it.
+    const patch = (p: Partial<Msg>) => setMessages((m) => m.map((x) => (x.key === key ? { ...x, ...p } : x)));
     try {
       for await (const chunk of conversations.ask(text, ctl.signal, convoId.current)) {
         if (typeof chunk !== "string") {
           patch({ status: chunk.text, href: chunk.href, linkText: chunk.linkText });
-          if (chunk.waiting) {
+          if (chunk.waiting && abort.current === ctl) {
             // Saved: the answer comes later, so the input is free and the orb rests meanwhile.
+            abort.current = null;
+            polls.current.add(ctl);
             setStreaming(false);
             setOrbState("idle");
           }
@@ -118,9 +136,15 @@ export function Home() {
       failed = true;
       const e = err as Error & { href?: string; retry?: boolean };
       patch({ text: reply ? `${reply}\n\n${e.message}` : e.message || "Could not reach Felix.", error: true, status: undefined, href: e.href, retry: e.retry ? text : undefined });
+    } finally {
+      polls.current.delete(ctl);
     }
-    setStreaming(false);
-    setOrbState("idle");
+    // A send that was waiting no longer owns the input; only the current streaming one resets it.
+    if (abort.current === ctl) {
+      abort.current = null;
+      setStreaming(false);
+      setOrbState("idle");
+    }
     if (!failed) {
       setMessages((all) => {
         const convo: Conversation = {
@@ -133,7 +157,7 @@ export function Home() {
         return all;
       });
     }
-  }, []);
+  }, [stopAll]);
   sendRef.current = send;
 
   const toggleMic = () => {
@@ -153,7 +177,7 @@ export function Home() {
   };
 
   const newConversation = () => {
-    abort.current?.abort();
+    stopAll();
     convoId.current = `c${Date.now()}`;
     setMessages([]);
     setStreaming(false);
@@ -163,6 +187,9 @@ export function Home() {
   };
 
   const pick = (c: Conversation) => {
+    stopAll();
+    setStreaming(false);
+    setOrbState("idle");
     convoId.current = c.id;
     setMessages(c.messages.map((m) => ({ ...m })));
     setView("chat");
