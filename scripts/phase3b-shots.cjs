@@ -60,13 +60,21 @@ const settle = (page) => page.waitForTimeout(1500);
     await page.getByText("Send 12 December invoices to Swify clients").waitFor();
     await shot("home");
     if (mode === "cloud") {
-      // Chat: the worker saves the message, fires the (fake) routine, and the fake Felix writes its reply file.
+      // Chat: the worker saves the message to Felix's inbox; the main-lane Felix (here: this script) writes the reply file.
+      await page.getByRole("link", { name: "Open in Claude" }).first().waitFor();
       await page.getByLabel("Ask Felix").fill("What is on my schedule today?");
       await page.keyboard.press("Enter");
-      await page.getByText("Felix is working on it.").waitFor();
-      await page.getByRole("link", { name: "Open session" }).waitFor();
-      await shot("home-chat-working");
-      await page.getByText("Fake Felix reply to: What is on my schedule today?").waitFor({ timeout: 30000 });
+      await page.getByText("Saved for Felix · Felix answers at its next turn.").waitFor();
+      assert.equal(await page.locator("section[aria-label=Conversation]").getByRole("link", { name: "Open in Claude" }).getAttribute("href"), "https://claude.ai/code/session_main_fake");
+      await page.getByText(/Waiting for Felix · sent/).waitFor({ timeout: 30000 });
+      await page.getByLabel("Ask Felix").fill("typing is free while waiting");
+      assert.equal(await page.getByRole("button", { name: /send/i }).isEnabled(), true);
+      await page.getByLabel("Ask Felix").fill("");
+      await shot("home-chat-waiting");
+      const inbox = await (await fetch(`${arg3}/_fake/file?path=memory/inbox/chat.md`)).text();
+      const reply = [...inbox.matchAll(/reply: (memory\/inbox\/replies\/\S+\.md)/g)].at(-1)[1];
+      await fetch(`${arg3}/_fake/commit`, { method: "POST", body: JSON.stringify({ path: reply, content: "Design review at 3:30 PM, then Pilates at 6:00 PM.\n" }) });
+      await page.getByText("Design review at 3:30 PM, then Pilates at 6:00 PM.").waitFor({ timeout: 40000 });
       await shot("home-chat-reply");
       await page.keyboard.press("Escape");
     }

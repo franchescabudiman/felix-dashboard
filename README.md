@@ -10,8 +10,9 @@ reads the same kind of data either way. See `BRIEF.md` for the full plan and `do
 - **Approve or reject:** Agent page (or Home's Needs approval card). Approve asks for a second tap that shows exactly
   what happens. In the cloud, the item then says "Approved and saved. Felix sees it at its next turn.", and later "Felix picked it up."
   On the Mac, Felix is told right away.
-- **Ask Felix:** type on Home. In the cloud the answer appears in the same panel when Felix has written it (with a link
-  to Felix's session while it works). Without the optional routine, your message waits for Felix's next turn.
+- **Ask Felix:** type on Home. In the cloud your message goes to Felix's inbox; Felix answers at its next turn and the
+  answer appears in the same panel (and in History). Until then it says "Waiting for Felix" and how long ago you sent
+  it. "Open in Claude" (when set up) opens Felix's main session in the Claude app.
 - **Manual work:** when cloud Felix needs your Mac (an app, a logged-in browser), it shows under Agent as "Manual work ·
   needs your Mac". It waits until your Mac's Felix picks it up. On the Mac's dashboard, "Run on this Mac" starts it at
   once.

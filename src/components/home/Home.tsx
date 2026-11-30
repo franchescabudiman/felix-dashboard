@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { conversations } from "@/data";
+import { conversations, useSource } from "@/data";
 import type { Conversation } from "@/data";
 import { Orb, type OrbState } from "@/components/orb/Orb";
 import { ApprovalCard, SubagentsCard, UpNextCard } from "./Cards";
@@ -101,12 +101,17 @@ export function Home() {
     try {
       for await (const chunk of conversations.ask(text, ctl.signal, convoId.current)) {
         if (typeof chunk !== "string") {
-          patch({ status: chunk.text, href: chunk.href });
+          patch({ status: chunk.text, href: chunk.href, linkText: chunk.linkText });
+          if (chunk.waiting) {
+            // Saved: the answer comes later, so the input is free and the orb rests meanwhile.
+            setStreaming(false);
+            setOrbState("idle");
+          }
           continue;
         }
         if (reply === "" && voice) setOrbState("speaking");
         reply += chunk;
-        patch({ text: reply, status: undefined });
+        patch({ text: reply, status: undefined, href: undefined, linkText: undefined });
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
@@ -164,6 +169,7 @@ export function Home() {
   };
 
   const hasConvo = messages.length > 0;
+  const { data: mainSession } = useSource(() => conversations.sessionLink(), "conversations");
   const shown = forced ?? orbState;
 
   return (
@@ -204,6 +210,14 @@ export function Home() {
           <span className="hidden md:inline">
             Say “Hey Felix” or press <kbd className="ml-0.5 rounded border border-line-strong px-1.5 py-px font-mono text-[10px] text-ink-2">⌘K</kbd>
           </span>
+          {mainSession && (
+            <>
+              <span aria-hidden className="hidden md:inline"> · </span>
+              <a href={mainSession} target="_blank" rel="noopener noreferrer" className="text-ink-2 underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink">
+                Open in Claude
+              </a>
+            </>
+          )}
           {hasConvo && !open && (
             <>
               <span aria-hidden className="hidden md:inline"> · </span>

@@ -19,7 +19,13 @@ export interface Env extends GhEnv {
   ROUTINE_FIRE_TOKEN?: string;
   /** Tests only: the fake routine endpoint. */
   ROUTINE_API?: string;
+  /** Felix's main-lane session in the Claude app (plain text). Shown as "Open in Claude"; empty hides the button. */
+  MAIN_SESSION_URL?: string;
 }
+
+const SESSION_RE = /^https:\/\/claude\.ai\/[\w\-./?=&%]+$/;
+/** The main session link, only if it is a claude.ai address. */
+const mainSession = (env: Env) => (SESSION_RE.test(env.MAIN_SESSION_URL ?? "") ? env.MAIN_SESSION_URL! : null);
 
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { "cache-control": "no-store" } });
 const errorJson = (e: unknown) => {
@@ -281,7 +287,7 @@ async function fire(env: Env, text: string): Promise<string> {
   if (!res.ok) throw httpError(502, `Claude did not start Felix (${res.status}). Check the routine in docs/cloud-deploy.md, step 5.`);
   const j = (await res.json().catch(() => ({}))) as { claude_code_session_url?: string };
   const url = j.claude_code_session_url ?? "";
-  if (!/^https:\/\/claude\.ai\/[\w\-./?=&%]+$/.test(url)) throw httpError(502, "Claude started Felix but sent back no session link.");
+  if (!SESSION_RE.test(url)) throw httpError(502, "Claude started Felix but sent back no session link.");
   return url;
 }
 
@@ -319,7 +325,8 @@ async function send(gh: GitHub, env: Env, body: Record<string, unknown>) {
   return { state: "working", turn: { id: turn.id, n: turn.n, reply: turn.reply, sessionUrl: url }, ...(kept ? {} : { warning: "Felix started, but the session link was not saved to History." }) };
 }
 
-async function history(gh: GitHub): Promise<Conversation[]> {
+async function history(gh: GitHub, env: Env): Promise<Conversation[]> {
+  const main = mainSession(env);
   const turns = parseTurns((await gh.text(INBOX)) ?? "");
   const have = new Set((await gh.list(REPLIES)).map((n) => `${REPLIES}/${n}`));
   const convs = new Map<string, Turn[]>();
@@ -333,7 +340,7 @@ async function history(gh: GitHub): Promise<Conversation[]> {
       if (reply) messages.push({ role: "felix", text: reply });
       else if (t.status === "failed") messages.push({ role: "felix", text: "Not sent: Felix was not started for this message." });
       else if (t.via === "routine") messages.push({ role: "felix", text: "No reply yet.", ...(t.session_url ? { href: t.session_url } : {}) });
-      else messages.push({ role: "felix", text: "Waiting for Felix to read this at its next turn." });
+      else messages.push({ role: "felix", text: "Waiting for Felix. Felix answers at its next turn.", ...(main ? { href: main, linkText: "Open in Claude" } : {}) });
     }
     const first = ts[0];
     return { id: first.conversation, title: first.conversation === ACTIONS_ID ? "Approvals and retries" : first.text.slice(0, 48), updated: ts.at(-1)!.at, messages };
@@ -453,7 +460,9 @@ async function health(gh: GitHub, env: Env) {
     dir: `GitHub · ${env.GITHUB_REPO || "franchescabudiman/felix"} (${gh.branch})`, ok: repo.ok, reason: repo.reason,
     sources: {
       knowledge, approvals, tasks: events, subagents: events, activity: events, stats: events, schedules: sched, calendar: cal, usage: use,
-      conversations: routine ? { ok: true, reason: "Messages start Felix's cloud routine; replies appear here." } : { ok: false, reason: "No routine set up, so messages are left as notes Felix reads at its next turn." },
+      conversations: routine
+        ? { ok: true, reason: "Each message starts its own Felix routine session; replies appear here." }
+        : { ok: true, reason: `Messages go to Felix's inbox; Felix answers at its next turn and the reply appears here.${mainSession(env) ? "" : " Add MAIN_SESSION_URL to show Open in Claude."}` },
     },
   };
 }
@@ -506,7 +515,8 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       case "GET /calendar": return json(await calendar(env, Math.min(10, Math.max(1, Number(q("limit")) || 3))));
       case "GET /usage": return json(await usage(gh));
       case "GET /log": return json(await log(gh));
-      case "GET /chat/history": return json(await history(gh));
+      case "GET /chat/history": return json(await history(gh, env));
+      case "GET /chat/config": return json({ mainSessionUrl: mainSession(env), routine: !!(env.ROUTINE_ID && env.ROUTINE_FIRE_TOKEN) });
       case "POST /chat/send": return json(await send(gh, env, body));
       case "GET /chat/reply": {
         const id = `${q("conversation")}-${q("n")}`;

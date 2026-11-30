@@ -176,6 +176,19 @@ test("chat without a routine: a note in the inbox, then Felix's reply file is sh
   assert.equal((await call("/chat/reply?conversation=../x&n=1")).status, 400);
 });
 
+test("main session link: shown only when MAIN_SESSION_URL is a claude.ai address; waiting notes carry it", async () => {
+  const MAIN = "https://claude.ai/code/session_main123";
+  assert.deepEqual((await call("/chat/config")).json, { mainSessionUrl: null, routine: false });
+  assert.equal((await call("/chat/config", { env: { MAIN_SESSION_URL: "https://evil.example/x" } })).json.mainSessionUrl, null);
+  assert.equal((await call("/chat/config", { env: { MAIN_SESSION_URL: MAIN } })).json.mainSessionUrl, MAIN);
+  const r = await call("/chat/send", { body: { message: "Any news?", conversationId: "c5" }, env: { MAIN_SESSION_URL: MAIN } });
+  assert.equal(r.json.state, "noted", "no routine: the message goes to the main lane's inbox");
+  assert.equal(fake.fires.length, 0);
+  const h = (await call("/chat/history", { env: { MAIN_SESSION_URL: MAIN } })).json.find((c: any) => c.id === "c5");
+  assert.deepEqual(h.messages.at(-1), { role: "felix", text: "Waiting for Felix. Felix answers at its next turn.", href: MAIN, linkText: "Open in Claude" });
+  assert.equal((await call("/chat/history")).json.find((c: any) => c.id === "c5").messages.at(-1).href, undefined, "no link when unset");
+});
+
 const ROUTINE = { ROUTINE_ID: "trig_fake", ROUTINE_FIRE_TOKEN: ROUTINE_TOKEN };
 
 test("chat with a routine: saved as queued, fired once with the reply path and earlier turns, then marked fired", async () => {
@@ -253,7 +266,8 @@ test("event log, stats, usage (always est.), manual work and calendar", async ()
   assert.equal(r.json.setup, false);
   const h = (await call("/health")).json;
   assert.equal(h.ok, true);
-  assert.equal(h.sources.conversations.ok, false, "no routine set up");
+  assert.equal(h.sources.conversations.ok, true, "the inbox works without a routine");
+  assert.doesNotMatch(h.sources.conversations.reason, /routine/);
 });
 
 test("missing token: plain message, no GitHub call", async () => {

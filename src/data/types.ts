@@ -167,5 +167,5 @@ export interface Conversation {
   /** ISO string. */
   updated: string;
   /** `href`: the cloud Felix session that is answering this message (cloud mode). */
-  messages: { role: "user" | "felix"; text: string; href?: string }[];
+  messages: { role: "user" | "felix"; text: string; href?: string; linkText?: string }[];
 }

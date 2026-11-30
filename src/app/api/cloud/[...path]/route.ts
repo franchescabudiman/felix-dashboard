@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const env = () => ({
   GITHUB_TOKEN: process.env.FELIX_GITHUB_TOKEN, GITHUB_REPO: process.env.FELIX_GITHUB_REPO, GITHUB_API: process.env.FELIX_GITHUB_API,
   ICAL_URL: process.env.FELIX_CLOUD_ICAL_URL, ROUTINE_ID: process.env.FELIX_ROUTINE_ID, ROUTINE_FIRE_TOKEN: process.env.FELIX_ROUTINE_FIRE_TOKEN,
-  ROUTINE_API: process.env.FELIX_ROUTINE_API,
+  ROUTINE_API: process.env.FELIX_ROUTINE_API, MAIN_SESSION_URL: process.env.FELIX_MAIN_SESSION_URL,
 });
 
 export async function GET(req: Request) {

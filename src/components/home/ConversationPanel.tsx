@@ -11,8 +11,10 @@ export interface Msg {
   error?: boolean;
   /** Shown until reply text arrives, e.g. "Felix is working on it." */
   status?: string;
-  /** The cloud session answering this message. */
+  /** The cloud session answering this message (or Felix's main session). */
   href?: string;
+  /** Label for `href`; default "Open session". */
+  linkText?: string;
   /** Set on a failed message that can be sent again (the user's text). */
   retry?: string;
 }
@@ -29,9 +31,9 @@ interface Props {
   onRetry: (text: string) => void;
 }
 
-const SessionLink = ({ href }: { href: string }) => (
+const SessionLink = ({ href, text = "Open session" }: { href: string; text?: string }) => (
   <a href={href} target="_blank" rel="noopener noreferrer" className="ml-1.5 whitespace-nowrap text-accent-text underline decoration-line-strong underline-offset-4 hover:text-ink">
-    Open session
+    {text}
   </a>
 );
 
@@ -87,7 +89,7 @@ export function ConversationPanel({ open, view, messages, streaming, onView, onC
             {messages.map((m, i) => (
               <li key={i} className={`whitespace-pre-line ${m.role === "user" ? "text-ink-3" : m.error ? "text-st-fail" : m.status && !m.text ? "text-ink-2" : "text-ink"}`}>
                 {m.text || m.status}
-                {m.href && <SessionLink href={m.href} />}
+                {m.href && <SessionLink href={m.href} text={m.linkText} />}
                 {m.retry && (
                   <button type="button" onClick={() => onRetry(m.retry!)} className="ml-1.5 text-accent-text underline decoration-line-strong underline-offset-4 hover:text-ink">
                     Try again
