@@ -400,17 +400,24 @@ async function addSchedule(gh: GitHub, body: Record<string, unknown>) {
 const DASH_DIR = "outputs/dashboard";
 const EVENT_FILE = /^events(-[A-Za-z0-9._-]+)?\.jsonl$/;
 const USAGE_FILE = /^usage(-[A-Za-z0-9._-]+)?\.json$/;
-// Cloud files are named <kind>-cloud-<YYYYMMDD>-<session>, so sorting by name puts the newest last; the 12 newest are
-// read, plus the Mac's own file and the older single files, always.
-// shortcut: cloud files from more than 12 session-days back are ignored. They pile up one per session per day in
+// Cloud files are named <kind>-cloud-<YYYYMMDD>-<session>. Every file with the newest date is read (within a day the
+// order is only the random session id, so the live main lane could be any of them), then older days, newest first, up
+// to 12 files in all. The Mac's own file and the older single files are always read.
+// shortcut: cloud files from more than 12 files back are ignored. They pile up one per session per day in
 // outputs/dashboard/; clearing old ones is a deletion, so it needs Franchesca's OK.
+// shortcut: at most 30 cloud files are read, to protect the GitHub read budget. GitHub's folder listing has no change
+// times, so if more than 30 sessions share the newest date, 30 are picked by session id and the main lane's file can
+// be missed; upgrade by having backup.sh give the main lane a fixed name if wake-up sessions ever get that busy.
 const MAX_FILES = 12;
+const CAP_FILES = 30;
 const NO_EVENTS = "No live activity yet: Felix's activity log isn't switched on in the cloud.";
 
 async function shared(gh: GitHub, re: RegExp) {
   const all = (await gh.list(DASH_DIR)).filter((n) => re.test(n));
-  const cloud = all.filter((n) => /-cloud-/.test(n)).sort().slice(-MAX_FILES);
-  const names = [...all.filter((n) => !/-cloud-/.test(n)), ...cloud];
+  const cloud = all.filter((n) => /-cloud-/.test(n)).sort().reverse(); // newest date first
+  const newest = cloud[0]?.match(/-cloud-(\d{8})-/)?.[1];
+  const picked = cloud.filter((n, i) => i < MAX_FILES || n.includes(`-cloud-${newest}-`)).slice(0, CAP_FILES);
+  const names = [...all.filter((n) => !/-cloud-/.test(n)), ...picked];
   return (await Promise.all(names.map((n) => gh.text(`${DASH_DIR}/${n}`)))).filter((t): t is string => t !== null);
 }
 

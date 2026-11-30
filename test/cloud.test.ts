@@ -422,3 +422,33 @@ test("event files: the Mac's file and the 12 newest cloud files (by date in the 
     await other.close();
   }
 });
+
+test("event files: every cloud file with the newest date counts, so a busy day never drops the live main lane; capped at 30", async () => {
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), "felix-busy-"));
+  fs.cpSync(path.join(FIXTURES, "felix"), bare, { recursive: true });
+  const dir = path.join(bare, "outputs/dashboard");
+  fs.mkdirSync(dir, { recursive: true });
+  const now = new Date();
+  const day = now.toISOString().slice(0, 10).replace(/-/g, "");
+  const line = (o: object) => JSON.stringify({ ts: now.toISOString(), ...o }) + "\n";
+  // 13 wake-up sessions today (ids f0…fc) that ran no subagent, plus the main lane, whose id sorts first.
+  for (let i = 0; i < 13; i++) {
+    const s = `f${i.toString(16)}`;
+    fs.writeFileSync(path.join(dir, `events-cloud-${day}-${s}.jsonl`), line({ event: "request_received", session: s }) + line({ event: "session_ended", session: s }));
+  }
+  fs.writeFileSync(path.join(dir, `events-cloud-${day}-0a1b2c3d4e5f.jsonl`), line({ event: "subagent_started", id: "toolu_live", agent: "builder", task: "LIVE TASK NOW", session: "main" }));
+  const other = await startFakeCloud({ root: bare });
+  try {
+    const log = await (await handleApi(new Request(`${SITE}/api/cloud/log`), other.env())).json();
+    assert.deepEqual(log.tasks.map((t: any) => [t.name, t.status]), [["LIVE TASK NOW", "running"]]);
+    // A very busy day: 40 files share the newest date. At most 30 cloud files are read.
+    for (let i = 13; i < 40; i++) other.felixCommit(`outputs/dashboard/events-cloud-${day}-f${i.toString(16)}.jsonl`, line({ event: "request_received" }));
+    clearCache();
+    const before = other.requests.length;
+    await handleApi(new Request(`${SITE}/api/cloud/log`), other.env());
+    const reads = other.requests.slice(before).filter((r: string) => r.includes("/outputs/dashboard/events-cloud-")).length;
+    assert.equal(reads, 30);
+  } finally {
+    await other.close();
+  }
+});

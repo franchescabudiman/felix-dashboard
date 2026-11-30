@@ -20,13 +20,30 @@ Claude Code 2.1.x. The tool that starts subagents is called `Agent`.
 
 ## 1. Felix: `~/felix/.claude/settings.json`
 
-Merge this into the existing `"hooks"` object. Keep the two existing backup hooks: `SessionEnd` gets a second entry,
-it does not replace the first.
+This is the whole `"hooks"` object Felix should end up with. Replace the current `"hooks"` object with it and leave
+`"permissions"` as it is. The pull hook and the two backup hooks are copied exactly from Felix's settings.json as of
+2026-11-30; the `dashboard-event.js` entries are the new ones.
+
+- `UserPromptSubmit` gets a second entry; keep the pull hook (it pulls `origin main` at the start of each turn).
+- `SessionEnd` gets a second entry; keep the backup hook.
+- `Stop` (backup) stays exactly as it is.
+
+If any of those three existing hooks has changed since then, keep the current version and add only the
+`dashboard-event.js` entries.
 
 ```json
 {
   "hooks": {
     "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "D=\"$CLAUDE_PROJECT_DIR\"; export GIT_TERMINAL_PROMPT=0; git -C \"$D\" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 || { git -C \"$D\" pull -q --no-rebase origin main >/dev/null 2>&1 || git -C \"$D\" merge --abort >/dev/null 2>&1; }; true",
+            "timeout": 20
+          }
+        ]
+      },
       { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
     ],
     "PreToolUse": [
@@ -44,15 +61,32 @@ it does not replace the first.
     "SubagentStop": [
       { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
     ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/backup.sh\"",
+            "timeout": 90
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
-      { "hooks": [ { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/backup.sh\"", "timeout": 90 } ] },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/backup.sh\"",
+            "timeout": 90
+          }
+        ]
+      },
       { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js\"", "timeout": 5 } ] }
     ]
   }
 }
 ```
-
-The existing `Stop` hook (backup) stays exactly as it is.
 
 Why `PostToolUse` matches `*`: the "step done" lines in the Activity panel come from every tool a subagent uses
 (including MCP tools such as Gmail), and Claude Code's matcher filters by tool name, not by "inside a subagent". The
@@ -62,9 +96,10 @@ the Activity panel then shows only start and finish.
 
 ## 2. Swify: `~/felix/swify/.claude/settings.json` (Swify Manager applies it)
 
-Same hooks, pointing one folder up. Events land in the same `~/felix/.dashboard/events.jsonl`, tagged `"project":"swify"`.
-In every command above, replace `$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js` with
-`$CLAUDE_PROJECT_DIR/../scripts/dashboard-event.js`, and keep Swify's own existing hooks.
+Only the `dashboard-event.js` entries from section 1, pointing one folder up (not Felix's pull and backup hooks).
+Events land in the same `~/felix/.dashboard/events.jsonl`, tagged `"project":"swify"`. In each of those commands,
+replace `$CLAUDE_PROJECT_DIR/scripts/dashboard-event.js` with `$CLAUDE_PROJECT_DIR/../scripts/dashboard-event.js`, and
+keep Swify's own existing hooks.
 
 ## 3. Usage numbers (optional, recommended): status line, on the Mac only
 
@@ -97,7 +132,7 @@ The cloud dashboard's Tasks, Subagents, Activity and Today panels read copies of
 pushes to `outputs/dashboard/`. Two changes make that work for the cloud main lane too.
 
 **4a. The hooks.** Section 1 above is all it takes: the cloud lane loads the same committed
-`~/felix/.claude/settings.json`, so once those hooks are merged in, the cloud main lane writes
+`~/felix/.claude/settings.json`, so once its `"hooks"` object matches section 1, the cloud main lane writes
 `.dashboard/events.jsonl` in its own container exactly like the Mac does (`.dashboard/` stays gitignored). The script
 logs agent names, the short task title Felix gives each subagent, tool names, file names and approval ids. It never
 logs prompt text, command text or file contents.
@@ -130,16 +165,20 @@ if [ -f .dashboard/events.jsonl ] || [ -f .dashboard/usage.json ]; then
 fi
 ```
 
-Why the date and the session id in the cloud: the date (UTC) comes first so that sorting the names puts the newest
-files last, and every cloud container is called `vm`, so the host name alone would put parallel cloud sessions in one
+Why the date and the session id in the cloud: the date (UTC) comes first so that the dashboard can tell the newest
+day's files from older ones, and every cloud container is called `vm`, so the host name alone would put parallel cloud sessions in one
 file. A session that runs over several days writes a new dated file each day with the same tail; the dashboard counts
 identical lines once. `CLAUDE_CODE_SESSION_ID` is set in Claude Code's cloud sessions; if a hook ever runs
 without it, the host name is used instead. The old `outputs/dashboard/events.jsonl` and `usage.json`, if present,
 are still read; they can be removed later (that is a deletion, so ask Franchesca first).
 
-The dashboard always reads the Mac's file and the older single files, plus the 12 newest cloud files of each kind
-(newest by the date in the name). Files pile up in `outputs/dashboard/`, one per cloud session per day. Older ones
-simply stop counting; clearing them out is a deletion, so it needs Franchesca's OK first.
+The dashboard always reads the Mac's file and the older single files. Of the cloud files of each kind, it reads every
+file with the newest date in its name (each dashboard wake-up can start a new cloud session with its own file, and
+within one day nothing in the name says which is the main lane), then fills up to 12 files with older days, newest
+first. It never reads more than 30 cloud files of a kind, to stay within GitHub's read limits; if more than 30 share
+the newest date, it picks 30 by session id and the main lane's file can be missed. Files pile up in
+`outputs/dashboard/`, one per cloud session per day. Older ones simply stop counting; clearing them out is a deletion,
+so it needs Franchesca's OK first.
 
 ## 5. Check it worked
 
