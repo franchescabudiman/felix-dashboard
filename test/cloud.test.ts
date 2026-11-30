@@ -266,6 +266,12 @@ test("wake-up fails safe: a failed or refused poke leaves an honest note, with t
   assert.ok(parseTurns(fake.file(INBOX)).every((t) => t.status === "noted" && !t.woke));
   const bad = await call("/chat/send", { body: { message: "x", conversationId: "c3x" }, env: { ROUTINE_ID: "bad id!", ROUTINE_FIRE_TOKEN: ROUTINE_TOKEN } });
   assert.deepEqual([bad.json.state, fake.fires.length], ["noted", 2], "an invalid routine id never fires");
+  assert.match(bad.json.why, /^Wake-up not set up: ROUTINE_ID is missing or not a valid routine id\.$/);
+  const half = await call("/chat/send", { body: { message: "x", conversationId: "c3y" }, env: { ROUTINE_ID: "trig_fake" } });
+  assert.deepEqual([half.json.state, half.json.why, fake.fires.length], ["noted", "Wake-up not set up: ROUTINE_FIRE_TOKEN is missing.", 2]);
+  const h = (await call("/health", { env: { ROUTINE_ID: "trig_fake" } })).json.sources.conversations;
+  assert.deepEqual([h.ok, h.reason.startsWith("Wake-up not set up: ROUTINE_FIRE_TOKEN is missing.")], [false, true]);
+  assert.equal((await call("/chat/config", { env: { ROUTINE_ID: "trig_fake" } })).json.routine, false);
 });
 
 test("wake-up: 30 pokes an hour, then notes only, saying why", async () => {
@@ -380,6 +386,38 @@ test("a fresh setup with no shared event log or usage: calm 'missing' answers (2
     assert.match(use.json.missing, /No usage numbers in the cloud yet/);
     const h = (await get("/health")).json;
     assert.deepEqual([h.sources.tasks.ok, h.sources.usage.ok], [false, false]);
+  } finally {
+    await other.close();
+  }
+});
+
+test("event files: the Mac's file and the 12 newest cloud files (by date in the name) count; repeated lines count once", async () => {
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), "felix-files-"));
+  fs.cpSync(path.join(FIXTURES, "felix"), bare, { recursive: true });
+  const dir = path.join(bare, "outputs/dashboard");
+  fs.mkdirSync(dir, { recursive: true });
+  const ev = (id: string, task: string, ts = new Date().toISOString()) => JSON.stringify({ ts, event: "subagent_started", id, agent: "ops", task, session: id === "live" ? "s" : id }) + "\n";
+  const t0 = Date.now() - 60_000;
+  const step = JSON.stringify({ ts: new Date(t0 + 1000).toISOString(), event: "subagent_linked", agent: "ops", agent_id: "a1", session: "s" }) + "\n"
+    + JSON.stringify({ ts: new Date(t0 + 2000).toISOString(), event: "step", agent_id: "a1", text: "One step" }) + "\n";
+  // The live main-lane file has the lowest id of all, so a sort by id alone would drop it.
+  const live = ev("live", "Live main-lane task", new Date(t0).toISOString()) + step;
+  fs.writeFileSync(path.join(dir, "events-cloud-20261130-0a1b.jsonl"), live);
+  for (let i = 0; i < 12; i++) fs.writeFileSync(path.join(dir, `events-cloud-20261129-f${i.toString(16)}.jsonl`), ev(`old${i}`, `Old task ${i}`, "2026-11-29T10:00:00Z"));
+  fs.writeFileSync(path.join(dir, "events-cloud-20261128-ff.jsonl"), ev("oldest", "Oldest task", "2026-11-28T10:00:00Z"));
+  fs.writeFileSync(path.join(dir, "events-mac.jsonl"), ev("mac", "Mac task", "2026-11-20T10:00:00Z"));
+  // The same session's tail again under the next day's name: identical lines must not double the steps.
+  fs.writeFileSync(path.join(dir, "events-cloud-20261201-0a1b.jsonl"), live);
+  const other = await startFakeCloud({ root: bare });
+  try {
+    const res = await handleApi(new Request(`${SITE}/api/cloud/log`), other.env());
+    const log = await res.json();
+    const names = log.tasks.map((t: any) => t.name);
+    assert.ok(names.includes("Live main-lane task"), "the newest cloud file is read");
+    assert.ok(names.includes("Mac task"), "the Mac's file is always read");
+    assert.ok(!names.includes("Oldest task"), "only the 12 newest cloud files count");
+    assert.equal(names.filter((n: string) => n === "Live main-lane task").length, 1);
+    assert.deepEqual(log.activity.live.map((e: any) => e.text), ["Started: Live main-lane task", "One step"], "repeated lines count once");
   } finally {
     await other.close();
   }

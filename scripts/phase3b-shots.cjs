@@ -164,6 +164,10 @@ const settle = (page) => page.waitForTimeout(1500);
         await opt.getByRole("button", { name: /^A · Research another route/ }).getByText("Recommended").waitFor();
         await opt.evaluate((el) => el.scrollIntoView({ block: "center" }));
         await shot("agent-options");
+        // Reject on an options block also asks for a second tap.
+        await opt.getByRole("button", { name: "Reject", exact: true }).click();
+        await opt.getByText('Will do: reject all options. Tells Felix "Rejected B-20261127-pick-route".').waitFor();
+        await opt.getByRole("button", { name: "Cancel" }).click();
         await opt.getByRole("button", { name: /^B · Reconnect/ }).click();
         await opt.getByText('Will do: Option B · Reconnect the existing Gmail+Drive connectors to admin@. Tells Felix "Approved B-20261127-pick-route (choice B)".').waitFor();
         await shot("agent-options-confirm");

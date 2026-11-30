@@ -123,20 +123,23 @@ with
 # One file per machine or cloud session, so the cloud lane and the Mac never write the same file.
 if [ -f .dashboard/events.jsonl ] || [ -f .dashboard/usage.json ]; then
   if [ "$(uname)" = Darwin ]; then LANE=mac
-  else LANE="cloud-$(printf %s "${CLAUDE_CODE_SESSION_ID:-$(hostname -s)}" | tr -cd 'A-Za-z0-9' | cut -c1-12)"; fi
+  else LANE="cloud-$(date -u +%Y%m%d)-$(printf %s "${CLAUDE_CODE_SESSION_ID:-$(hostname -s)}" | tr -cd 'A-Za-z0-9' | cut -c1-12)"; fi
   mkdir -p outputs/dashboard
   [ -f .dashboard/events.jsonl ] && tail -n 2000 .dashboard/events.jsonl > "outputs/dashboard/events-$LANE.jsonl"
   [ -f .dashboard/usage.json ] && cp .dashboard/usage.json "outputs/dashboard/usage-$LANE.json"
 fi
 ```
 
-Why the session id in the cloud: every cloud container is called `vm`, so the host name alone would put parallel
-cloud sessions in one file. `CLAUDE_CODE_SESSION_ID` is set in Claude Code's cloud sessions; if a hook ever runs
+Why the date and the session id in the cloud: the date (UTC) comes first so that sorting the names puts the newest
+files last, and every cloud container is called `vm`, so the host name alone would put parallel cloud sessions in one
+file. A session that runs over several days writes a new dated file each day with the same tail; the dashboard counts
+identical lines once. `CLAUDE_CODE_SESSION_ID` is set in Claude Code's cloud sessions; if a hook ever runs
 without it, the host name is used instead. The old `outputs/dashboard/events.jsonl` and `usage.json`, if present,
 are still read; they can be removed later (that is a deletion, so ask Franchesca first).
 
-shortcut: the dashboard reads at most 12 event files (and 12 usage files). Each cloud session adds one file, so
-after many sessions the oldest ones stop counting; archiving old `events-cloud-*.jsonl` files keeps it current.
+The dashboard always reads the Mac's file and the older single files, plus the 12 newest cloud files of each kind
+(newest by the date in the name). Files pile up in `outputs/dashboard/`, one per cloud session per day. Older ones
+simply stop counting; clearing them out is a deletion, so it needs Franchesca's OK first.
 
 ## 5. Check it worked
 

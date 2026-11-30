@@ -60,7 +60,7 @@ function Review({ a }: { a: Approval }) {
 interface Notice { id: string; text: string }
 
 function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => void }) {
-  const [step, setStep] = useState<"idle" | "review" | "confirm">("idle");
+  const [step, setStep] = useState<"idle" | "review" | "confirm" | "reject">("idle");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [choice, setChoice] = useState<string>();
@@ -88,7 +88,9 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
       <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-[15px] font-medium">{a.title}</h3>
-          <p className="mt-0.5 text-[13px] text-ink-3">{step === "confirm" ? `Will do: ${willDo(a, choice)}` : a.details}</p>
+          <p className="mt-0.5 text-[13px] text-ink-3">
+            {step === "confirm" ? `Will do: ${willDo(a, choice)}` : step === "reject" ? `Will do: reject all options. Tells Felix "Rejected ${a.id}${a.origin === "swify" ? " (Swify)" : ""}".` : a.details}
+          </p>
           {a.sending && <p role="status" className="mt-1 text-[12.5px] text-accent-text">Sending to Felix. The reply goes to History.</p>}
           {a.saved && <p role="status" className="mt-1 text-[12.5px] text-accent-text"><SavedText a={a} /></p>}
           {problem && <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{problem}</p>}
@@ -104,10 +106,15 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
               <button type="button" onClick={() => setStep("idle")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Cancel</button>
               <button type="button" disabled={busy} onClick={() => decide("approved")} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] hover:bg-white disabled:opacity-60">{money ? `Confirm · ${money}` : "Confirm"}</button>
             </>
+          ) : step === "reject" ? (
+            <>
+              <button type="button" onClick={() => setStep("idle")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">Cancel</button>
+              <button type="button" disabled={busy} onClick={() => decide("rejected")} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover disabled:opacity-60">Confirm reject</button>
+            </>
           ) : a.options?.length ? (
             <>
               <button type="button" aria-expanded={step === "review"} onClick={() => setStep(step === "review" ? "idle" : "review")} className="h-[30px] px-2 text-[13px] text-ink-2 transition-colors hover:text-ink">Review</button>
-              <button type="button" disabled={busy} onClick={() => decide("rejected")} className="h-[30px] px-2 text-[13px] text-ink-3 transition-colors hover:text-ink disabled:opacity-60">Reject</button>
+              <button type="button" disabled={busy} onClick={() => setStep("reject")} className="h-[30px] px-2 text-[13px] text-ink-3 transition-colors hover:text-ink disabled:opacity-60">Reject</button>
             </>
           ) : (
             <>
@@ -118,7 +125,7 @@ function ApprovalBanner({ a, onSent }: { a: Approval; onSent: (n: Notice) => voi
           )}
         </div>
       </div>
-      {open && step !== "confirm" && !!a.options?.length && (
+      {open && step !== "confirm" && step !== "reject" && !!a.options?.length && (
         <div className="mt-3">
           <OptionList a={a} disabled={busy} onPick={(k) => { setChoice(k); setStep("confirm"); }} />
         </div>

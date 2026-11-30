@@ -112,8 +112,11 @@ message is saved first and then the dashboard pokes that routine, so Felix start
 Each wake starts Felix's work like any message to Felix, so it uses your Claude plan's usage. Keep extra usage (usage
 credits) turned off at https://claude.ai/settings/usage so nothing can be billed beyond your plan. Claude allows 30
 wakes an hour; after that the dashboard saves messages as notes only and says so. Not yet verified: whether a poke
-through the API wakes a routine bound to a session. The dashboard is built to be safe either way: if a poke fails, the
-message is still saved and the message says Felix answers at its next turn.
+reaches the main lane. Per Claude's routines-fire reference, each fire may start a NEW session of the routine rather
+than waking the main Felix session. Either way the answer comes the same way: the session that runs reads the inbox
+and writes the reply file, and the dashboard shows it. If a poke fails, the message is still saved and the dashboard
+says Felix answers at its next turn. If only one of `ROUTINE_ID` and `ROUTINE_FIRE_TOKEN` is set (or the id is not
+valid), the dashboard says "Wake-up not set up" with the reason, in the chat and in Settings → Connected sources.
 
 What you see after sending:
 

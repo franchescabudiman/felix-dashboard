@@ -255,6 +255,14 @@ const readReply = (gh: GitHub, path: string) => gh.text(path).then((t) => (t ===
 
 const WAKES_PER_HOUR = 30; // Claude's limit per routine
 
+/** "ready", "" (not set up at all: plain notes), or why a half-done setup cannot wake Felix. */
+function wakeSetup(env: Env): string {
+  if (!env.ROUTINE_ID && !env.ROUTINE_FIRE_TOKEN) return "";
+  if (!env.ROUTINE_ID || !/^[A-Za-z0-9_-]{1,100}$/.test(env.ROUTINE_ID)) return "Wake-up not set up: ROUTINE_ID is missing or not a valid routine id";
+  if (!env.ROUTINE_FIRE_TOKEN) return "Wake-up not set up: ROUTINE_FIRE_TOKEN is missing";
+  return "ready";
+}
+
 /**
  * Pokes Felix's main lane through its routine's API trigger (POST /v1/claude_code/routines/{id}/fire). The body only
  * names the inbox turn, never the message: the main lane reads memory/inbox/chat.md itself. The token stays here; it is
@@ -286,7 +294,8 @@ async function send(gh: GitHub, env: Env, body: Record<string, unknown>) {
   const count = (turns: Turn[]) => void (hourCount = turns.filter((x) => x.woke && Date.now() - Date.parse(x.woke) < 3_600_000).length);
   const { turn } = await appendTurn(gh, { conversation, via: "note", status: "noted", text: message }, `${DASH}note ${conversation}`, count);
   const out = { turn: { id: turn.id, n: turn.n, reply: turn.reply } };
-  if (!(env.ROUTINE_ID && env.ROUTINE_FIRE_TOKEN && /^[A-Za-z0-9_-]{1,100}$/.test(env.ROUTINE_ID))) return { state: "noted", ...out };
+  const setup = wakeSetup(env);
+  if (setup !== "ready") return { state: "noted", ...out, ...(setup ? { why: `${setup}.` } : {}) };
   if (hourCount >= WAKES_PER_HOUR) return { state: "noted", ...out, why: `Felix was woken ${WAKES_PER_HOUR} times in the last hour, Claude's limit.` };
   try {
     await wake(env, turn.id);
@@ -391,19 +400,26 @@ async function addSchedule(gh: GitHub, body: Record<string, unknown>) {
 const DASH_DIR = "outputs/dashboard";
 const EVENT_FILE = /^events(-[A-Za-z0-9._-]+)?\.jsonl$/;
 const USAGE_FILE = /^usage(-[A-Za-z0-9._-]+)?\.json$/;
-// shortcut: reads at most 12 files of each kind; older session files beyond that are ignored. Archive old ones if it grows.
+// Cloud files are named <kind>-cloud-<YYYYMMDD>-<session>, so sorting by name puts the newest last; the 12 newest are
+// read, plus the Mac's own file and the older single files, always.
+// shortcut: cloud files from more than 12 session-days back are ignored. They pile up one per session per day in
+// outputs/dashboard/; clearing old ones is a deletion, so it needs Franchesca's OK.
 const MAX_FILES = 12;
 const NO_EVENTS = "No live activity yet: Felix's activity log isn't switched on in the cloud.";
 
 async function shared(gh: GitHub, re: RegExp) {
-  const names = (await gh.list(DASH_DIR)).filter((n) => re.test(n)).sort().slice(-MAX_FILES);
+  const all = (await gh.list(DASH_DIR)).filter((n) => re.test(n));
+  const cloud = all.filter((n) => /-cloud-/.test(n)).sort().slice(-MAX_FILES);
+  const names = [...all.filter((n) => !/-cloud-/.test(n)), ...cloud];
   return (await Promise.all(names.map((n) => gh.text(`${DASH_DIR}/${n}`)))).filter((t): t is string => t !== null);
 }
 
 async function log(gh: GitHub) {
   const texts = await shared(gh, EVENT_FILE);
   if (!texts.length) return { missing: NO_EVENTS }; // a calm empty state, not an error (no red console noise)
-  const events = texts.flatMap(parseLines).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  // One session writes a new dated file each day with the same tail, so identical lines are counted once.
+  const lines = [...new Set(texts.flatMap((t) => t.split("\n")))].join("\n");
+  const events = parseLines(lines).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
   const { lastEvent: _l, ...d } = derive(events);
   // Approvals decided here today, too (the Mac logs its own as events).
   const today = new Date().toDateString();
@@ -443,13 +459,15 @@ async function health(gh: GitHub, env: Env) {
     safe(async () => (env.ICAL_URL ? (await calendar(env, 1), { ok: true, reason: "Calendar link set as a cloud secret." }) : { ok: false, reason: "Add the ICAL_URL secret (docs/cloud-deploy.md, step 4)." })),
     safe(async () => ("missing" in (await usage(gh)) ? { ok: false, reason: "No usage numbers in the cloud yet: they come from the Mac's Claude Code status line." } : { ok: true, reason: "Estimate from Felix's last backup, shown as est." })),
   ]);
-  const routine = env.ROUTINE_ID && env.ROUTINE_FIRE_TOKEN;
+  const setup = wakeSetup(env);
   return {
     dir: `GitHub · ${env.GITHUB_REPO || "franchescabudiman/felix"} (${gh.branch})`, ok: repo.ok, reason: repo.reason,
     sources: {
       knowledge, approvals, tasks: events, subagents: events, activity: events, stats: events, schedules: sched, calendar: cal, usage: use,
-      conversations: routine
-        ? { ok: true, reason: "Each message goes to Felix's inbox and wakes Felix to answer now; replies appear here." }
+      conversations: setup === "ready"
+        ? { ok: true, reason: "Each message goes to Felix's inbox and Felix is woken to answer it; replies appear here." }
+        : setup
+        ? { ok: false, reason: `${setup}. Messages are saved and Felix answers at its next turn.` }
         : { ok: true, reason: `Messages go to Felix's inbox; Felix answers at its next turn and the reply appears here.${mainSession(env) ? "" : " Add MAIN_SESSION_URL to show Open in Claude."}` },
     },
   };
@@ -504,7 +522,7 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       case "GET /usage": return json(await usage(gh));
       case "GET /log": return json(await log(gh));
       case "GET /chat/history": return json(await history(gh, env));
-      case "GET /chat/config": return json({ mainSessionUrl: mainSession(env), routine: !!(env.ROUTINE_ID && env.ROUTINE_FIRE_TOKEN) });
+      case "GET /chat/config": return json({ mainSessionUrl: mainSession(env), routine: wakeSetup(env) === "ready" });
       case "POST /chat/send": return json(await send(gh, env, body));
       case "GET /chat/reply": {
         const id = `${q("conversation")}-${q("n")}`;
