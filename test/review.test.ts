@@ -44,8 +44,9 @@ after(() => fake.close());
 test("allowlist: loop note files only; hubs, other notes, traversal and odd names are refused", () => {
   assert.ok(isLoopNotePath(NOTE_PATH));
   assert.ok(isLoopNotePath("swify/memory/loops/legal/2026-12-01-terms.md"));
+  assert.ok(isLoopNotePath("swify/memory/loops/finance/2026-12-02-books.md"));
   for (const bad of [
-    HUB_PATH, OTHER, "memory/people/me.md", "swify/.secrets/x.md", "swify/memory/loops/marketing", "swify/memory/loops/marketing/",
+    HUB_PATH, "swify/memory/projects/finance-loop.md", "swify/memory/loops/finance/sub/x.md", "swify/memory/loops/finance/x.txt", OTHER, "memory/people/me.md", "swify/.secrets/x.md", "swify/memory/loops/marketing", "swify/memory/loops/marketing/",
     "swify/memory/loops/marketing/../projects/legal-loop.md", "swify/memory/loops/marketing/..", "swify/memory/loops/marketing/sub/x.md",
     "swify/memory/loops/other/2026-01-01-x.md", "swify/memory/loops/marketing/.hidden.md", "swify/memory/loops/marketing/x.txt",
     "swify/memory/loops/marketing/x.md\0.txt", "/swify/memory/loops/marketing/x.md", "swify\\memory\\loops\\marketing\\x.md", "swify/memory/loops/marketing\\x.md",
@@ -255,4 +256,16 @@ test("cloud: same checks as approvals: POST only, same-origin, JSON, no token in
   assert.equal(fake.file(NOTE_PATH), NOTE);
   const ok = await post("/businesses/review", body);
   assert.ok(!JSON.stringify(ok.json).includes("gh-fake-token"));
+});
+
+test("Mac mode: a Finance note can be marked reviewed; the Finance hub is refused and left alone", async () => {
+  const dir = scratch();
+  process.env.FELIX_DIR = dir;
+  const n = "swify/memory/loops/finance/2026-12-02-books.md", h = "swify/memory/projects/finance-loop.md";
+  put(dir, n, "# Books\n- review: pending\n");
+  put(dir, h, "# Finance loop\n- review: pending\n");
+  assert.equal(await status(reviewNote(h, "reviewed")), 400);
+  assert.equal(fs.readFileSync(path.join(dir, h), "utf8"), "# Finance loop\n- review: pending\n");
+  await reviewNote(n, "reviewed");
+  assert.equal(fs.readFileSync(path.join(dir, n), "utf8"), `# Books\n- review: reviewed (${today})\n`);
 });

@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { clearCache } from "../src/cloud/github.ts";
 import { handleApi } from "../src/cloud/worker.ts";
-import { darkHtml, legalRuns, nextRun, parseLoopNote, pickNewest, shippedIds, sortFeed } from "../src/server/loop-notes.ts";
+import { darkHtml, financeRuns, legalRuns, nextRun, parseLoopNote, pickNewest, shippedIds, sortFeed } from "../src/server/loop-notes.ts";
 import { loopFeed, flowchart } from "../src/server/loops.ts";
 // @ts-expect-error plain JS test stub
 import { startFakeCloud } from "./fixtures/fake-cloud.mjs";
@@ -140,7 +140,7 @@ test("cloud mode: same feed, and GitHub is asked only for allowlisted paths", as
   assert.match(html, /<html class="dark"/);
   const asked: string[] = fake.requests.filter((r: string) => r.includes("/contents/"));
   assert.ok(asked.length >= 5);
-  for (const p of asked) assert.match(p, /\/contents\/(swify\/memory\/loops\/(marketing|operations|legal)(\/[\w.-]+\.md)?|swify\/memory\/projects\/(marketing|operations|legal)-loop\.md|outputs\/felix\/swify-workflows-flowchart\.html)$/, p);
+  for (const p of asked) assert.match(p, /\/contents\/(swify\/memory\/loops\/(marketing|operations|legal|finance)(\/[\w.-]+\.md)?|swify\/memory\/projects\/(marketing|operations|legal|finance)-loop\.md|outputs\/felix\/swify-workflows-flowchart\.html)$/, p);
 });
 
 test("cloud mode: flowchart not published yet gives html null", async () => {
@@ -189,4 +189,42 @@ test("Legal schedule: every 3 h from 7:41 to 22:41 LA through 17 Dec, then Monda
 test("next run of a once-a-day loop (LA time)", () => {
   assert.equal(nextRun(11 * 60 + 23, new Date("2026-12-30T00:00:00Z")), "tomorrow"); // 4:00 PM LA, run passed
   assert.equal(nextRun(11 * 60 + 23, new Date("2026-12-30T17:00:00Z")), "today"); // 9:00 AM LA
+});
+
+test("Finance: notes sort newest first with the hub's same-day order; the hub link shows; an empty folder is quiet", async () => {
+  const r = fs.mkdtempSync(path.join(os.tmpdir(), "felix-biz-fin-"));
+  const put = (p: string, s: string) => { fs.mkdirSync(path.dirname(path.join(r, p)), { recursive: true }); fs.writeFileSync(path.join(r, p), s); };
+  process.env.FELIX_DIR = r;
+  fs.mkdirSync(path.join(r, "swify/memory/loops/finance"), { recursive: true });
+  assert.deepEqual(await loopFeed(), { notes: [], hubs: [], total: 0 }); // folder empty, no hub
+  put("swify/memory/loops/finance/2026-12-02-zzz-first.md", "# Fin first\n- QA: PASS\n- review: pending\n");
+  put("swify/memory/loops/finance/2026-12-02-aaa-second.md", "# Fin second\n");
+  put("swify/memory/loops/finance/2026-12-03-newer.md", "# Fin newer\n");
+  put("swify/memory/loops/finance/notes.txt", SECRET);
+  put("swify/memory/projects/finance-loop.md", "# Finance loop\n\n## Shipped\n- 2026-12-03 · [[2026-12-03-newer]] · N\n- 2026-12-02 · [[2026-12-02-zzz-first]] · F\n- 2026-12-02 · [[2026-12-02-aaa-second]] · S\n");
+  const f = await loopFeed();
+  assert.deepEqual(f.notes.map((n) => n.path.split("/").pop()), ["2026-12-03-newer.md", "2026-12-02-zzz-first.md", "2026-12-02-aaa-second.md"]);
+  assert.equal(f.notes[1].loop, "Finance");
+  assert.deepEqual(f.hubs, [{ loop: "Finance", path: "swify/memory/projects/finance-loop.md", title: "Finance loop" }]);
+  assert.ok(!JSON.stringify(f).includes(SECRET));
+  process.env.FELIX_DIR = root;
+});
+
+test("Finance schedule: daily 6:07 AM through 17 Dec, then Mondays and the 1st", () => {
+  const at = (iso: string) => financeRuns(new Date(iso));
+  const daily = "daily 6:07 AM through 17 Dec";
+  const rare = "Mondays and the 1st of each month, 6:07 AM";
+  assert.deepEqual(at("2026-12-02T13:00:00Z"), { when: daily, next: "6:07 AM" }); // 5:00 AM LA
+  assert.deepEqual(at("2026-12-02T14:07:00Z"), { when: daily, next: "6:07 AM tomorrow" }); // exactly 6:07 AM LA: started
+  assert.deepEqual(at("2026-12-02T20:00:00Z"), { when: daily, next: "6:07 AM tomorrow" });
+  assert.deepEqual(at("2026-12-17T07:30:00Z"), { when: daily, next: "6:07 AM tomorrow" }); // 11:30 PM LA on 16 Dec: 17 Dec still daily
+  assert.deepEqual(at("2026-12-17T14:00:00Z"), { when: daily, next: "6:07 AM" }); // 17 Dec 6:00 AM LA
+  assert.deepEqual(at("2026-12-17T20:00:00Z"), { when: daily, next: "6:07 AM Mon 21 Dec" }); // 17 Dec noon: last daily run done
+  assert.deepEqual(at("2026-12-18T20:00:00Z"), { when: rare, next: "6:07 AM Mon 21 Dec" }); // Friday
+  assert.deepEqual(at("2026-12-21T13:00:00Z"), { when: rare, next: "6:07 AM" }); // Monday 5:00 AM LA
+  assert.deepEqual(at("2026-12-21T20:00:00Z"), { when: rare, next: "6:07 AM Mon 28 Dec" }); // Monday noon, run passed
+  assert.deepEqual(at("2026-12-28T20:00:00Z"), { when: rare, next: "6:07 AM Fri 1 Jan" }); // the 1st comes before the next Monday
+  assert.deepEqual(at("2027-01-01T20:00:00Z"), { when: rare, next: "6:07 AM Mon 4 Jan" }); // the 1st itself, run passed
+  assert.deepEqual(at("2027-01-01T13:00:00Z"), { when: rare, next: "6:07 AM" }); // the 1st, 5:00 AM LA
+  assert.deepEqual(at("2027-01-31T20:00:00Z"), { when: rare, next: "6:07 AM tomorrow" }); // 31 Jan noon LA: 1 Feb is a Monday and the 1st
 });

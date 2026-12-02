@@ -4,9 +4,9 @@
  */
 import { newestFirst } from "../lib/time.ts";
 
-export type LoopName = "Marketing" | "Operations" | "Legal";
-export const LOOP_DIRS: Record<LoopName, string> = { Marketing: "swify/memory/loops/marketing", Operations: "swify/memory/loops/operations", Legal: "swify/memory/loops/legal" };
-export const LOOP_HUBS: Record<LoopName, string> = { Marketing: "swify/memory/projects/marketing-loop.md", Operations: "swify/memory/projects/operations-loop.md", Legal: "swify/memory/projects/legal-loop.md" };
+export type LoopName = "Marketing" | "Operations" | "Legal" | "Finance";
+export const LOOP_DIRS: Record<LoopName, string> = { Marketing: "swify/memory/loops/marketing", Operations: "swify/memory/loops/operations", Legal: "swify/memory/loops/legal", Finance: "swify/memory/loops/finance" };
+export const LOOP_HUBS: Record<LoopName, string> = { Marketing: "swify/memory/projects/marketing-loop.md", Operations: "swify/memory/projects/operations-loop.md", Legal: "swify/memory/projects/legal-loop.md", Finance: "swify/memory/projects/finance-loop.md" };
 export const FLOWCHART = "outputs/felix/swify-workflows-flowchart.html";
 /** A note file name the feed will read: plain .md, no dots first, no slashes. */
 export const NOTE_FILE = /^[A-Za-z0-9][\w.-]*\.md$/;
@@ -177,4 +177,22 @@ export function legalRuns(now = new Date()) {
   let day = today + (today > LEGAL_LAST_DAILY && new Date(today).getUTCDay() === 1 && min < LEGAL_WEEKLY ? 0 : DAY);
   while (day <= LEGAL_LAST_DAILY || new Date(day).getUTCDay() !== 1) day += DAY;
   return { when: "Mondays 8:41 AM", next: at(day, LEGAL_WEEKLY) };
+}
+
+/**
+ * Finance runs daily at 6:07 AM LA through 17 Dec 2026, then on Mondays and the 1st of each month at 6:07 AM.
+ * shortcut: hard-coded like the run times on the page; change both if the routine moves.
+ */
+const FINANCE_MIN = 6 * 60 + 7;
+const financeDay = (day: number) => day <= LEGAL_LAST_DAILY || new Date(day).getUTCDay() === 1 || new Date(day).getUTCDate() === 1;
+
+/** Finance's schedule as of `now`: how it runs now (`when`) and the next run (`next`: "6:07 AM", "6:07 AM tomorrow", "6:07 AM Fri 1 Jan"). */
+export function financeRuns(now = new Date()) {
+  const { today, min } = laNow(now);
+  let day = min < FINANCE_MIN ? today : today + DAY;
+  while (!financeDay(day)) day += DAY;
+  return {
+    when: today <= LEGAL_LAST_DAILY ? "daily 6:07 AM through 17 Dec" : "Mondays and the 1st of each month, 6:07 AM",
+    next: `${clock(FINANCE_MIN)}${day === today ? "" : ` ${dayLabel(day, today)}`}`,
+  };
 }

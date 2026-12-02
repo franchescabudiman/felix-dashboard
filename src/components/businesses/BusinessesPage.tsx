@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { businesses, useSource } from "@/data";
 import type { KnowledgeNode } from "@/data";
 import type { LoopFeed, LoopNote } from "@/data/businesses";
-import { legalRuns, nextRun, pruneSaved, type ReviewAction, type SavedReview } from "@/server/loop-notes";
+import { financeRuns, legalRuns, nextRun, pruneSaved, type ReviewAction, type SavedReview } from "@/server/loop-notes";
 import { Note } from "@/components/knowledge/Note";
 import { useHydrated } from "@/lib/settings";
 
@@ -20,7 +20,7 @@ const Card = ({ title, corner, children }: { title: string; corner?: ReactNode; 
 const Quiet = ({ children }: { children: ReactNode }) => <p className="text-[13px] text-ink-3">{children}</p>;
 
 // shortcut: the run times are written here, not read from schedules.json (it lists Felix's own jobs, not these cloud loops); update if a routine moves.
-// Legal's schedule (every 3 h through 17 Dec, then Mondays) lives in legalRuns (src/server/loop-notes.ts).
+// Legal's and Finance's schedules live in legalRuns and financeRuns (src/server/loop-notes.ts).
 const RUNS = [
   { name: "Marketing", at: "11:23 AM", min: 11 * 60 + 23 },
   { name: "Operations", at: "2:17 PM", min: 14 * 60 + 17 },
@@ -29,6 +29,7 @@ const RUNS = [
 function NextRuns() {
   const hydrated = useHydrated(); // the time differs between the build and the browser
   const legal = hydrated ? legalRuns() : null;
+  const finance = hydrated ? financeRuns() : null;
   return (
     <p className="mt-1 text-[13px] text-ink-3">
       Next runs, Los Angeles time:{" "}
@@ -37,7 +38,8 @@ function NextRuns() {
           <span className="text-ink-2">{r.name}</span> <span className="tabular">{r.at}</span>{hydrated && <> {nextRun(r.min)}</>} ·{" "}
         </span>
       ))}
-      <span className="text-ink-2">Legal</span> {legal ? <>{legal.when} <span className="tabular">(next {legal.next})</span></> : "every 3 h through 17 Dec, then Mondays 8:41 AM"}
+      <span className="text-ink-2">Legal</span> {legal ? <>{legal.when} <span className="tabular">(next {legal.next})</span></> : "every 3 h through 17 Dec, then Mondays 8:41 AM"} ·{" "}
+      <span className="text-ink-2">Finance</span> {finance ? <>{finance.when} <span className="tabular">(next {finance.next})</span></> : "daily 6:07 AM through 17 Dec, then Mondays and the 1st of each month"}
     </p>
   );
 }
@@ -85,7 +87,7 @@ function Flowchart() {
   );
 }
 
-const FILTERS = ["All", "Marketing", "Operations", "Legal", "Needs review"] as const;
+const FILTERS = ["All", "Marketing", "Operations", "Legal", "Finance", "Needs review"] as const;
 type Filter = (typeof FILTERS)[number];
 
 const fmtDate = (d: string) => (d ? new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—");

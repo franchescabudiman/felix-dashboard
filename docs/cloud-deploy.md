@@ -81,7 +81,7 @@ of these three is missing, it refuses everything. (`GITHUB_REPO` is optional; it
 
 What the dashboard writes with it, and nothing else: the `status:` line of one of Felix's approvals when you press
 Approve or Reject, your messages in `memory/inbox/chat.md`, new jobs in `schedules.json`, and the one
-`- review:` line of a Swify loop note (`swify/memory/loops/{marketing,operations,legal}/<note>.md`) when you press
+`- review:` line of a Swify loop note (`swify/memory/loops/{marketing,operations,legal,finance}/<note>.md`) when you press
 **Mark reviewed** (or **Mark pending**) on the Businesses tab. Swify's other files are never written. Each write is one commit whose message starts with `dashboard:`.
 
 ### Step 4. Calendar (optional)
