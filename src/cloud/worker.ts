@@ -6,6 +6,7 @@ import {
 } from "../server/parse.ts";
 import { FLOWCHART, buildFeed, darkHtml, isLoopNotePath, setReview } from "../server/loop-notes.ts";
 import { cached, github, toBin, utf8, type GhEnv, type GitHub } from "./github.ts";
+import { newestFirst } from "../lib/time.ts";
 
 /**
  * The cloud dashboard's API (/api/cloud/*). Runs in the Cloudflare Pages worker (src/cloud/entry.ts, behind Access) and,
@@ -408,7 +409,8 @@ const NO_EVENTS = "No live activity yet: Felix's activity log isn't switched on 
 
 async function shared(gh: GitHub, re: RegExp) {
   const all = (await gh.list(DASH_DIR)).filter((n) => re.test(n));
-  const cloud = all.filter((n) => /-cloud-/.test(n)).sort().reverse(); // newest date first
+  // Within a day the order is the session id, which says nothing; that is fine because every newest-day file is read.
+  const cloud = newestFirst(all.filter((n) => /-cloud-/.test(n)), (n) => n.match(/-cloud-(\d{8})-/)?.[1] ?? "", (a, b) => (a < b ? 1 : a > b ? -1 : 0));
   const newest = cloud[0]?.match(/-cloud-(\d{8})-/)?.[1];
   const picked = cloud.filter((n, i) => i < MAX_FILES || n.includes(`-cloud-${newest}-`)).slice(0, CAP_FILES);
   const names = [...all.filter((n) => !/-cloud-/.test(n)), ...picked];

@@ -33,3 +33,12 @@ export function todayAt(h: number, m = 0): Date {
   d.setHours(h, m, 0, 0);
   return d;
 }
+
+/**
+ * Newest day first. `day(x)` is a sortable date string (YYYY-MM-DD or YYYYMMDD); "" sorts last. Within one day the
+ * order is `sameDay`, which is required: the rest of a file name (a random session id, a slug) says nothing about
+ * which came first. QA failed on whole-name sorts twice (2026-11-30 event files, 2026-12-02 loop notes).
+ */
+export function newestFirst<T>(items: readonly T[], day: (x: T) => string, sameDay: (a: T, b: T) => number): T[] {
+  return [...items].sort((a, b) => (day(a) !== day(b) ? (day(a) < day(b) ? 1 : -1) : sameDay(a, b)));
+}

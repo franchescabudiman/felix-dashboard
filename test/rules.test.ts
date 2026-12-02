@@ -73,3 +73,12 @@ test("rule: \"sent\" records are written only by sentLog() in src/server/sent-lo
     .map((rel) => `${rel}: writes a .dashboard/sent-*.json record itself. Use sentLog(file) from src/server/sent-log.ts: mark() for "sending"/"unsent", settle(ended) for "sent", which waits for Felix's run to end. (QA failed twice on 2026-11-26 for "Sent" before Felix had it.)`);
   assert.deepEqual(bad, []);
 });
+
+test("rule: newest-first lists sort through newestFirst() in src/lib/time.ts (same-day order is chosen, not left to the name)", () => {
+  const bare = /\.sort\(\s*\)/; // whole-name sort: within one day it orders by session id or slug
+  const byDate = /\.sort\(\s*\(\s*a\s*,\s*b\s*\)\s*=>\s*\(?\s*a\.(date|day|name)\b/; // hand-written date comparator
+  const bad = walk("src").flatMap((rel) => read(rel).split("\n").flatMap((l, i) => (bare.test(l) || byDate.test(l)
+    ? [`${rel}:${i + 1}: sorts by name or date by hand. Use newestFirst(items, day, sameDay) from src/lib/time.ts and say how one day's items are ordered. (QA failed on this 2026-11-30 and 2026-12-02.)`]
+    : [])));
+  assert.deepEqual(bad, []);
+});

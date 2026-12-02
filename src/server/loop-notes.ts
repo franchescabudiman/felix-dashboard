@@ -2,6 +2,8 @@
  * Swify loop results: pure helpers shared by the Mac server (fs) and the cloud worker (GitHub). No node or web APIs here.
  * Only these paths are ever read for the Businesses page (the cloud adapter's allowlist). The only write is a loop note's review line (isLoopNotePath, setReview).
  */
+import { newestFirst } from "../lib/time.ts";
+
 export type LoopName = "Marketing" | "Operations" | "Legal";
 export const LOOP_DIRS: Record<LoopName, string> = { Marketing: "swify/memory/loops/marketing", Operations: "swify/memory/loops/operations", Legal: "swify/memory/loops/legal" };
 export const LOOP_HUBS: Record<LoopName, string> = { Marketing: "swify/memory/projects/marketing-loop.md", Operations: "swify/memory/projects/operations-loop.md", Legal: "swify/memory/projects/legal-loop.md" };
@@ -94,9 +96,13 @@ export function parseLoopNote(loop: LoopName, path: string, md: string): LoopNot
   };
 }
 
-/** The newest `max` files across all loops (names start with the date, so the name sorts by date). */
+/**
+ * The newest `max` files across all loops, by the date their names start with.
+ * shortcut: on the day where the FEED_MAX cut falls, notes are kept by reverse file name (sortFeed then orders what is kept); fine while a day has far fewer than 40 notes.
+ */
 export function pickNewest(files: { loop: LoopName; name: string }[], max = FEED_MAX) {
-  return files.filter((f) => NOTE_FILE.test(f.name)).sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0)).slice(0, max);
+  const day = (f: { name: string }) => f.name.match(/^(\d{4}-\d{2}-\d{2})-/)?.[1] ?? "";
+  return newestFirst(files.filter((f) => NOTE_FILE.test(f.name)), day, (a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0)).slice(0, max);
 }
 
 /** Note ids ([[2026-11-30-seo-audit]]) in a hub's "## Shipped" list, in the order written (newest first). */
@@ -111,7 +117,7 @@ export function sortFeed(notes: LoopNote[], shipped: string[] = []) {
     const i = shipped.indexOf(n.path.split("/").pop()!.replace(/\.md$/, ""));
     return i < 0 ? shipped.length : i;
   };
-  return [...notes].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : rank(a) - rank(b) || (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)));
+  return newestFirst(notes, (n) => n.date, (a, b) => rank(a) - rank(b) || (a.path < b.path ? 1 : a.path > b.path ? -1 : 0));
 }
 
 /** The feed, for both the Mac server (fs) and the cloud worker (GitHub). `list` gives file names in a folder; `read` gives a file's text or null. */
