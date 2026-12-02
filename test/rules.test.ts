@@ -71,6 +71,12 @@ const walk = (dir: string): string[] => fs.readdirSync(path.join(ROOT, dir), { w
 test("rule: files in Felix's folder are opened through felixFile()/readFelix() (allowlist, no symlinks)", () => {
   const bad: string[] = [];
   for (const rel of walk("src")) {
+    // fs must come in as a default import (`import fs from "node:fs/promises"`) so the counts below see every call.
+    const imports = read(rel).match(/(import\s[^;]*?from\s*|require\(\s*|import\(\s*)["'](node:)?fs(\/promises)?["']/g) ?? [];
+    if (imports.length && !(rel in DIRECT_READS || rel in DIRECT_WRITES || rel === "src/server/watch.ts" || rel === "src/app/api/health/route.ts")) {
+      bad.push(`${rel}: imports fs but is not in the allowlist above. Read or write Felix's files with readFelix()/felixFile() from src/server/felix-dir.ts.`);
+    }
+    for (const i of imports) if (!/^import (fs|fsSync) from/.test(i)) bad.push(`${rel}: \`${i}\` hides fs calls from this rule. Use \`import fs from "node:fs/promises"\`, or better readFelix()/felixFile() from src/server/felix-dir.ts.`);
     const n = (read(rel).match(/\b(fs|fsSync)\.(readFile|readdir|open|createReadStream|readFileSync|readdirSync|openSync)\(/g) ?? []).length;
     const allowed = DIRECT_READS[rel] ?? 0;
     if (n > allowed) bad.push(`${rel}: ${n} direct file reads, ${allowed} allowed. Open Felix's files with readFelix(rel, allow) or felixFile(rel, allow) from src/server/felix-dir.ts: they apply the shared path allowlist (safeRel in src/server/parse.ts) and never follow a symlink. (Businesses QA, 2026-12-02: a symlinked loop note exposed a secret file.)`);
