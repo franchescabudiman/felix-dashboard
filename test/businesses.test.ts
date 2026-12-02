@@ -169,7 +169,7 @@ test("Legal folder and hub missing or empty: empty feed, no errors (Mac and clou
 
 test("Legal schedule: every 3 h from 7:41 to 22:41 LA through 17 Dec, then Mondays 8:41", () => {
   const at = (iso: string) => legalRuns(new Date(iso));
-  const daily = "every 3 h, 7:41 AM to 10:41 PM, until 17 Dec";
+  const daily = "every 3 h, 7:41 AM to 10:41 PM, through 17 Dec";
   assert.deepEqual(at("2026-12-02T13:00:00Z"), { when: daily, next: "7:41 AM" }); // 5:00 AM LA
   assert.deepEqual(at("2026-12-02T16:00:00Z"), { when: daily, next: "10:41 AM" }); // 8:00 AM LA
   assert.deepEqual(at("2026-12-02T20:00:00Z"), { when: daily, next: "1:41 PM" }); // noon LA

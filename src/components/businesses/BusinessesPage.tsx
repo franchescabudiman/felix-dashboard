@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { businesses, useSource } from "@/data";
 import type { KnowledgeNode } from "@/data";
 import type { LoopFeed, LoopNote } from "@/data/businesses";
-import { legalRuns, nextRun, type ReviewAction } from "@/server/loop-notes";
+import { legalRuns, nextRun, pruneSaved, type ReviewAction, type SavedReview } from "@/server/loop-notes";
 import { Note } from "@/components/knowledge/Note";
 import { useHydrated } from "@/lib/settings";
 
@@ -20,7 +20,7 @@ const Card = ({ title, corner, children }: { title: string; corner?: ReactNode; 
 const Quiet = ({ children }: { children: ReactNode }) => <p className="text-[13px] text-ink-3">{children}</p>;
 
 // shortcut: the run times are written here, not read from schedules.json (it lists Felix's own jobs, not these cloud loops); update if a routine moves.
-// Legal's schedule (every 3 h until 17 Dec, then Mondays) lives in legalRuns (src/server/loop-notes.ts).
+// Legal's schedule (every 3 h through 17 Dec, then Mondays) lives in legalRuns (src/server/loop-notes.ts).
 const RUNS = [
   { name: "Marketing", at: "11:23 AM", min: 11 * 60 + 23 },
   { name: "Operations", at: "2:17 PM", min: 14 * 60 + 17 },
@@ -37,7 +37,7 @@ function NextRuns() {
           <span className="text-ink-2">{r.name}</span> <span className="tabular">{r.at}</span>{hydrated && <> {nextRun(r.min)}</>} ·{" "}
         </span>
       ))}
-      <span className="text-ink-2">Legal</span> {legal ? <>{legal.when} <span className="tabular">(next {legal.next})</span></> : "every 3 h until 17 Dec, then Mondays 8:41 AM"}
+      <span className="text-ink-2">Legal</span> {legal ? <>{legal.when} <span className="tabular">(next {legal.next})</span></> : "every 3 h through 17 Dec, then Mondays 8:41 AM"}
     </p>
   );
 }
@@ -139,38 +139,56 @@ function Row({ n, onOpen, slot, onReview }: { n: LoopNote; onOpen: () => void; s
   );
 }
 
+/** "Reviewed: <title> · Undo" after a save. Undo shows Saving… while it runs and the reason if it fails. */
+function Notice({ notice, slot, onUndo }: { notice: { text: string; undo?: LoopNote } | null; slot?: Slot; onUndo: () => void }) {
+  const saving = slot === "saving";
+  return (
+    <div role="status" className="mt-2 text-[12.5px] text-ink-3 empty:hidden">
+      {notice && (
+        <p>
+          {notice.text}
+          {notice.undo && <> · <button type="button" disabled={saving} onClick={onUndo} className="text-accent-text underline underline-offset-4 hover:text-ink disabled:text-ink-3 disabled:no-underline">{saving ? "Saving…" : "Undo"}</button></>}
+        </p>
+      )}
+      {slot && slot !== "saving" && <p role="alert" className="mt-1 text-st-fail">Not saved. {slot.error}</p>}
+    </div>
+  );
+}
+
 function Results() {
   const { data, error } = useSource(() => businesses.loops(), "knowledge");
   const [filter, setFilter] = useState<Filter>("All");
   const [reading, setReading] = useState<{ path: string; title: string; what: string } | null>(null);
   const [slots, setSlots] = useState<Record<string, Slot>>({});
   // Review states the server has confirmed, shown until a fresh feed agrees (the cloud may serve a cached feed for up to 30 s).
-  const [saved, setSaved] = useState<Record<string, ReviewAction>>({});
-  const [notice, setNotice] = useState("");
+  const [saved, setSaved] = useState<Record<string, SavedReview>>({});
+  // After a save: what happened, plus the note to put back to pending when it was a "Reviewed".
+  const [notice, setNotice] = useState<{ text: string; undo?: LoopNote } | null>(null);
   const [rev, setRev] = useState(0); // bumped after each save so the open note is read again
 
-  const patched = useMemo(() => data && { ...data, notes: data.notes.map((n) => (saved[n.path] ? { ...n, review: saved[n.path] } : n)) }, [data, saved]);
+  const patched = useMemo(() => data && { ...data, notes: data.notes.map((n) => (saved[n.path] ? { ...n, review: saved[n.path].to } : n)) }, [data, saved]);
   // A failed background refresh clears `data`; the open note stays, using the last feed that loaded.
   const last = useRef<LoopFeed | undefined>(undefined);
   if (patched) last.current = patched;
   const feed = patched ?? last.current;
   useEffect(() => {
-    if (data && Object.keys(saved).length) setSaved((s) => Object.fromEntries(Object.entries(s).filter(([p, r]) => data.notes.find((n) => n.path === p)?.review !== r)));
+    if (data) setSaved((s) => pruneSaved(s, data.notes)); // same object when nothing goes, so this does not loop
   }, [data, saved]);
   // A new object on every render would make the note reload (and flash) on every refresh.
   const node = useMemo<KnowledgeNode | null>(() => reading && { id: reading.path, label: reading.title, title: reading.title, kind: "project", category: "Projects & businesses", summary: reading.what, isMe: false, isProject: false, path: reading.path }, [reading]);
 
-  const open = (path: string, title: string, what = "") => { setNotice(""); setReading({ path, title, what }); };
+  const open = (path: string, title: string, what = "") => { setNotice(null); setReading({ path, title, what }); };
   // The click saves to Felix's note; the page says Reviewed only after the server confirms (never before).
+  // The notice stays while saving, so its Undo can show Saving… and any error.
   const mark = async (n: LoopNote, action: ReviewAction) => {
-    setNotice("");
     setSlots((s) => ({ ...s, [n.path]: "saving" }));
     try {
       await businesses.review(n.path, action);
-      setSaved((s) => ({ ...s, [n.path]: action }));
+      // `was` = the feed's own value: a kept entry means the feed still shows it; otherwise n.review is the feed's.
+      setSaved((s) => ({ ...s, [n.path]: { to: action, was: s[n.path]?.was ?? n.review, at: Date.now() } }));
       setRev((r) => r + 1);
       setSlots(({ [n.path]: _, ...rest }) => rest);
-      setNotice(action === "reviewed" ? `Reviewed: ${n.title}` : `Back to pending: ${n.title}`);
+      setNotice(action === "reviewed" ? { text: `Reviewed: ${n.title}`, undo: n } : { text: `Back to pending: ${n.title}` });
     } catch (e) {
       setSlots((s) => ({ ...s, [n.path]: { error: (e as Error).message } }));
     }
@@ -221,7 +239,7 @@ function Results() {
           </button>
         ))}
       </div>
-      <p role="status" className="mt-2 text-[12.5px] text-ink-3 empty:hidden">{notice}</p>
+      <Notice notice={notice} slot={notice?.undo && slots[notice.undo.path]} onUndo={() => notice?.undo && mark(notice.undo, "pending")} />
       {shown.length ? (
         <>
           <ul className="mt-2">{shown.map((n) => <Row key={n.path} n={n} slot={slots[n.path]} onOpen={() => open(n.path, n.title, n.what)} onReview={() => mark(n, "reviewed")} />)}</ul>

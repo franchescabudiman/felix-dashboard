@@ -53,6 +53,23 @@ export function setReview(text: string, action: ReviewAction, today = laToday())
   return text.replace(from, action === "reviewed" ? `- review: reviewed (${today})` : "- review: pending");
 }
 
+/** A review state the server confirmed (`to`, at ms `at`), shown over the feed until it catches up. `was` = the feed's value at the save. */
+export interface SavedReview { to: ReviewAction; was: LoopNote["review"]; at: number }
+/** The cloud serves a cached feed for up to 30 s; past this, a feed that still shows the old value is the truth (Felix changed it back). */
+export const SAVED_MAX_MS = 120_000;
+/**
+ * Keeps a saved review only while the feed still shows the old value: it goes once the feed agrees, the note leaves the
+ * feed (deleted or past FEED_MAX), its value changed another way (Felix edited it), or it is older than SAVED_MAX_MS.
+ * Returns `saved` itself when nothing goes, so the page's effect settles instead of re-rendering forever.
+ */
+export function pruneSaved(saved: Record<string, SavedReview>, notes: LoopNote[], now = Date.now()): Record<string, SavedReview> {
+  const keep = Object.entries(saved).filter(([p, s]) => {
+    const feed = notes.find((n) => n.path === p)?.review;
+    return feed === s.was && feed !== s.to && now - s.at < SAVED_MAX_MS;
+  });
+  return keep.length === Object.keys(saved).length ? saved : Object.fromEntries(keep);
+}
+
 const clip = (s: string) => (s.length > 300 ? s.slice(0, 299) + "…" : s);
 const strip = (s: string) => s.replace(/`/g, "").trim();
 
@@ -149,7 +166,7 @@ export function legalRuns(now = new Date()) {
   if (today <= LEGAL_LAST_DAILY) {
     const t = LEGAL_DAILY.find((m) => m > min);
     const day = t === undefined ? today + DAY : today;
-    if (day <= LEGAL_LAST_DAILY) return { when: "every 3 h, 7:41 AM to 10:41 PM, until 17 Dec", next: at(day, t ?? LEGAL_DAILY[0]) };
+    if (day <= LEGAL_LAST_DAILY) return { when: "every 3 h, 7:41 AM to 10:41 PM, through 17 Dec", next: at(day, t ?? LEGAL_DAILY[0]) };
   }
   let day = today + (today > LEGAL_LAST_DAILY && new Date(today).getUTCDay() === 1 && min < LEGAL_WEEKLY ? 0 : DAY);
   while (day <= LEGAL_LAST_DAILY || new Date(day).getUTCDay() !== 1) day += DAY;

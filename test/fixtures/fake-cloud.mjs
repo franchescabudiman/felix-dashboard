@@ -36,6 +36,7 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
   const commits = [{ sha: "c0".padEnd(40, "0"), message: "initial", at: new Date(Date.now() - 3600_000).toISOString(), files: new Map(files), paths: [...files.keys()] }];
   const fires = [];
   const requests = [];
+  const links = new Map(); // symlink path -> target path; GitHub's contents API answers a link with the target file
   let conflicts = 0; // how many of the next writes GitHub refuses with a 409
   const opts = { replyAfterMs, fireStatus };
   const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -102,9 +103,10 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
       const [, kind, rest] = m;
       const p = decodeURIComponent(rest);
       if (kind === "contents" && req.method === "GET") {
-        const f = files.get(p);
+        const real = links.get(p) ?? p;
+        const f = files.get(real);
         if ((req.headers.accept ?? "").includes("raw")) return f ? send(res, 200, f, "text/plain") : send(res, 404, { message: "Not Found" });
-        if (f) return send(res, 200, { type: "file", encoding: "base64", size: f.length, sha: blobSha(f), content: f.toString("base64").replace(/.{60}/g, "$&\n") });
+        if (f) return send(res, 200, { type: "file", path: real, encoding: "base64", size: f.length, sha: blobSha(f), content: f.toString("base64").replace(/.{60}/g, "$&\n") });
         const kids = [...files.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1));
         if (!kids.length) return send(res, 404, { message: "Not Found" });
         return send(res, 200, [...new Set(kids.map((k) => k.split("/")[0]))].map((name) => ({ name, type: kids.includes(name) ? "file" : "dir" })));
@@ -158,7 +160,8 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
     commits: () => commits.map(({ files: _f, paths: _p, ...c }) => c),
     felixCommit: (p, content, message = "Felix auto-backup") => commit(message, { [p]: Buffer.from(content) }),
     conflictNext: (n = 1) => (conflicts = n),
-    reset: () => ((files = load(root)), commits.splice(1), (fires.length = 0), (conflicts = 0)),
+    symlink: (from, to) => links.set(from, to),
+    reset: () => ((files = load(root)), commits.splice(1), (fires.length = 0), (conflicts = 0), links.clear()),
     close: () => new Promise((r) => server.close(r)),
   };
 }

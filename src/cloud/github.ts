@@ -66,7 +66,9 @@ export function github(env: GhEnv) {
       const res = await call(`/contents/${enc(path)}?ref=${branch}`);
       if (res.status === 404) return null;
       if (!res.ok) throw fail(res);
-      const j = (await res.json()) as { content?: string; sha: string; encoding?: string; type?: string };
+      const j = (await res.json()) as { content?: string; sha: string; encoding?: string; type?: string; path?: string };
+      // GitHub answers a symlink to a file with the target's bytes and path; never read or write through a link.
+      if (j.path !== path) throw httpError(404, `${path} is a link to another file, so it was not read or changed.`);
       if (j.type !== "file" || j.encoding !== "base64") throw httpError(502, `${path} is too large or not a file.`);
       return { bin: atob((j.content ?? "").replace(/\n/g, "")), sha: j.sha };
     },

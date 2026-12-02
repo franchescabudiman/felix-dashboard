@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { clearCache } from "../src/cloud/github.ts";
 import { handleApi } from "../src/cloud/worker.ts";
-import { isLoopNotePath, laToday, setReview } from "../src/server/loop-notes.ts";
+import { isLoopNotePath, laToday, pruneSaved, setReview, type LoopNote } from "../src/server/loop-notes.ts";
 import { reviewNote } from "../src/server/loops.ts";
 // @ts-expect-error plain JS test stub
 import { startFakeCloud } from "./fixtures/fake-cloud.mjs";
@@ -71,6 +71,30 @@ test("setReview: refuses unless the line is there exactly once, in exactly that 
     ["# T\n- review: pending \n", "reviewed"], ["# T\n  - review: pending\n", "reviewed"], ["# T\n- review: pending\n", "pending"],
     ["# T\n- review: Reviewed 2026-12-01\n", "pending"], ["# T\n- review: reviewed (2026-12-01)\n- review: reviewed\n", "pending"],
   ] as const) assert.throws(() => setReview(text, action), (e: any) => e.status === 409 && /nothing was changed/.test(e.message), text);
+});
+
+test("pruneSaved: a stale feed settles (same object, so the page's effect stops); fresh, changed or gone notes are dropped", () => {
+  const note = (path: string, review: LoopNote["review"]): LoopNote => ({ path, review, date: "", title: "", loop: "Marketing", what: "", qa: "", where: "" });
+  const A = "swify/memory/loops/marketing/a.md", B = "swify/memory/loops/marketing/b.md";
+  const at = Date.now();
+  const saved = { [A]: { to: "reviewed", was: "pending", at }, [B]: { to: "pending", was: "reviewed", at } } as const;
+  const stale = [note(A, "pending"), note(B, "reviewed")];
+  // The effect calls setSaved(s => pruneSaved(s, notes)) after every change; React stops only when it gets the same object back.
+  let s: Record<string, any> = saved;
+  for (let i = 0; i < 5; i++) s = pruneSaved(s, stale);
+  assert.equal(s, saved);
+  const empty = {};
+  assert.equal(pruneSaved(empty, stale), empty);
+  assert.deepEqual(pruneSaved(saved, [note(A, "reviewed"), note(B, "reviewed")]), { [B]: saved[B] }); // A caught up
+  assert.deepEqual(pruneSaved(saved, [note(A, ""), note(B, "reviewed")]), { [B]: saved[B] }); // A changed another way
+  assert.deepEqual(pruneSaved(saved, [note(B, "reviewed")]), { [B]: saved[B] }); // A left the newest 40
+  // Felix flips A back to pending after the feed showed it reviewed: the entry is already gone, the feed wins.
+  const after1 = pruneSaved(saved, [note(A, "reviewed"), note(B, "pending")]);
+  assert.deepEqual(after1, {});
+  assert.equal(pruneSaved(after1, [note(A, "pending")]), after1);
+  // Felix flips A back before the feed ever showed it reviewed: the saved state gives way once the cache has surely expired.
+  assert.equal(pruneSaved(saved, stale, at + 119_000), saved);
+  assert.deepEqual(pruneSaved(saved, stale, at + 120_000), {});
 });
 
 test("laToday: Los Angeles date, not UTC", () => {
@@ -203,6 +227,19 @@ test("cloud: hubs, other files, traversal, a missing note and a missing review l
   assert.match(bare.json.error, /nothing was changed/);
   assert.ok(!fake.requests.some((x: string) => x.startsWith("PUT")));
   assert.equal(fake.commits().length, 2); // initial + the bare note I added; the dashboard wrote none
+});
+
+test("cloud: a loop note that is a symlink on GitHub is refused; the target is never written", async () => {
+  fake.reset();
+  fake.requests.length = 0;
+  const link = "swify/memory/loops/marketing/2026-12-04-link.md";
+  fake.symlink(link, OTHER); // GitHub answers with the target's bytes and path
+  const r = await post("/businesses/review", { path: link, action: "reviewed" });
+  assert.equal(r.status, 404);
+  assert.match(r.json.error, /is a link to another file/);
+  assert.ok(!fake.requests.some((x: string) => x.startsWith("PUT")));
+  assert.equal(fake.file(OTHER), SECRET);
+  assert.equal(fake.commits().length, 1);
 });
 
 test("cloud: same checks as approvals: POST only, same-origin, JSON, no token in the answer", async () => {
