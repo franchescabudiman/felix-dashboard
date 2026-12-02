@@ -12,4 +12,7 @@ assert.ok(!toHtml("<script>alert(1)</script> `<b>`").includes("<script"));
 // A leading H1 equal to the title is dropped; other headings stay.
 assert.ok(!toHtml("# My note\n\ntext", "My note").includes("My note"));
 assert.ok(toHtml("# Other\n\ntext", "My note").includes("Other"));
+// Links the view cannot open render as plain text.
+const some = toHtml("[[a]] and [[b|Bee]]", "", (id) => id === "a");
+assert.ok(some.includes('data-note="a"') && !some.includes('data-note="b"') && some.includes('<span class="text-ink-3">Bee</span>'));
 console.log("note-html: ok");

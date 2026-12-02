@@ -1,6 +1,6 @@
 "use client";
 import { ChevronRight, Expand, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { businesses, useSource } from "@/data";
 import type { KnowledgeNode } from "@/data";
 import type { LoopFeed, LoopNote } from "@/data/businesses";
@@ -126,19 +126,26 @@ function Results() {
   const [filter, setFilter] = useState<Filter>("All");
   const [reading, setReading] = useState<{ path: string; title: string; what: string } | null>(null);
 
+  // A failed background refresh clears `data`; the open note stays, using the last feed that loaded.
+  const last = useRef<LoopFeed | undefined>(undefined);
+  if (data) last.current = data;
+  const feed = data ?? last.current;
+  // A new object on every render would make the note reload (and flash) on every refresh.
+  const node = useMemo<KnowledgeNode | null>(() => reading && { id: reading.path, label: reading.title, title: reading.title, kind: "project", category: "Projects & businesses", summary: reading.what, isMe: false, isProject: false, path: reading.path }, [reading]);
+
   const open = (path: string, title: string, what = "") => setReading({ path, title, what });
-  // Wikilinks inside a note (e.g. [[marketing-loop]]) open when they match a note or hub in this feed.
-  const link = (feed: LoopFeed, id: string) => {
-    const hit = [...feed.notes, ...feed.hubs].find((x) => x.path.split("/").pop() === `${id}.md`);
-    if (hit) open(hit.path, hit.title, feed.notes.find((x) => x === hit)?.what);
+  // Wikilinks inside a note (e.g. [[marketing-loop]]) open when they match a note or hub in this feed; others show as plain text.
+  const find = (f: LoopFeed, id: string) => [...f.notes, ...f.hubs].find((x) => x.path.split("/").pop() === `${id}.md`);
+  const link = (f: LoopFeed, id: string) => {
+    const hit = find(f, id);
+    if (hit) open(hit.path, hit.title, f.notes.find((x) => x === hit)?.what);
   };
 
-  if (reading && data) {
-    const node: KnowledgeNode = { id: reading.path, label: reading.title, title: reading.title, kind: "project", category: "Projects & businesses", summary: reading.what, isMe: false, isProject: false, path: reading.path };
+  if (node && feed) {
     return (
       <Card title="Loop results">
         <div className="min-h-[320px] md:min-h-[420px]">
-          <Note node={node} onBack={() => setReading(null)} onOpenLink={(id) => link(data, id)} />
+          <Note node={node} onBack={() => setReading(null)} onOpenLink={(id) => link(feed, id)} canOpen={(id) => !!find(feed, id)} />
         </div>
       </Card>
     );
@@ -167,7 +174,10 @@ function Results() {
         ))}
       </div>
       {shown.length ? (
-        <ul className="mt-2">{shown.map((n) => <Row key={n.path} n={n} onOpen={() => open(n.path, n.title, n.what)} />)}</ul>
+        <>
+          <ul className="mt-2">{shown.map((n) => <Row key={n.path} n={n} onOpen={() => open(n.path, n.title, n.what)} />)}</ul>
+          {data && data.total > data.notes.length && <p className="tabular mt-3 text-[12px] text-ink-3">Showing the newest {data.notes.length} of {data.total} notes.</p>}
+        </>
       ) : data ? (
         <div className="pt-4"><Quiet>{filter === "Needs review" ? "Nothing waiting for your review." : filter === "All" ? "Nothing shipped yet." : `The ${filter.toLowerCase()} loop has not shipped anything yet.`}</Quiet></div>
       ) : error ? (

@@ -27,7 +27,8 @@ export interface LoopNote {
   where: string;
 }
 export interface LoopHub { loop: LoopName; path: string; title: string }
-export interface LoopFeed { notes: LoopNote[]; hubs: LoopHub[] }
+/** `total` counts every note file in the loop folders; `notes` holds the newest FEED_MAX of them. */
+export interface LoopFeed { notes: LoopNote[]; hubs: LoopHub[]; total: number }
 
 const clip = (s: string) => (s.length > 300 ? s.slice(0, 299) + "…" : s);
 const strip = (s: string) => s.replace(/`/g, "").trim();
@@ -58,8 +59,37 @@ export function pickNewest(files: { loop: LoopName; name: string }[], max = FEED
   return files.filter((f) => NOTE_FILE.test(f.name)).sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0)).slice(0, max);
 }
 
-/** Newest first; notes without a date go last. */
-export const sortFeed = (notes: LoopNote[]) => [...notes].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.path < b.path ? 1 : -1));
+/** Note ids ([[2026-11-30-seo-audit]]) in a hub's "## Shipped" list, in the order written (newest first). */
+export const shippedIds = (md: string) => {
+  const section = md.split(/^## +Shipped\s*$/m)[1]?.split(/^#{1,2} /m)[0] ?? "";
+  return [...section.matchAll(/^[-*].*?\[\[([^\]|]+)/gm)].map((m) => m[1].trim());
+};
+
+/** Newest first; notes without a date go last. Same-day notes follow the hubs' Shipped order, then the file name (reverse). */
+export function sortFeed(notes: LoopNote[], shipped: string[] = []) {
+  const rank = (n: LoopNote) => {
+    const i = shipped.indexOf(n.path.split("/").pop()!.replace(/\.md$/, ""));
+    return i < 0 ? shipped.length : i;
+  };
+  return [...notes].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : rank(a) - rank(b) || (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)));
+}
+
+/** The feed, for both the Mac server (fs) and the cloud worker (GitHub). `list` gives file names in a folder; `read` gives a file's text or null. */
+export async function buildFeed(list: (dir: string) => Promise<string[]>, read: (path: string) => Promise<string | null>): Promise<LoopFeed> {
+  const loops = Object.keys(LOOP_DIRS) as LoopName[];
+  const files = (await Promise.all(loops.map(async (loop) => (await list(LOOP_DIRS[loop])).map((name) => ({ loop, name }))))).flat();
+  const [notes, hubText] = await Promise.all([
+    Promise.all(pickNewest(files).map(async ({ loop, name }) => {
+      const path = `${LOOP_DIRS[loop]}/${name}`;
+      const md = await read(path);
+      return md === null ? null : parseLoopNote(loop, path, md);
+    })),
+    Promise.all(loops.map((loop) => read(LOOP_HUBS[loop]))),
+  ]);
+  const hubs: LoopHub[] = loops.flatMap((loop, i) => (hubText[i] === null ? [] : [{ loop, path: LOOP_HUBS[loop], title: titleOf(hubText[i]!, `${loop} loop`) }]));
+  const shipped = hubText.flatMap((md) => (md === null ? [] : shippedIds(md)));
+  return { notes: sortFeed(notes.flatMap((n) => (n ? [n] : [])), shipped), hubs, total: files.filter((f) => NOTE_FILE.test(f.name)).length };
+}
 
 /** The flowchart for a sandboxed iframe with no scripts: its dark theme is a class on <html>, which its own script cannot set here. */
 export const darkHtml = (html: string) => html.replace(/<html(?![^>]*\bclass=)/i, '<html class="dark"');

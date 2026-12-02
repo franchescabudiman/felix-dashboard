@@ -16,6 +16,7 @@ const mock: BusinessesSource = {
   },
   async loops() {
     return {
+      total: 2,
       hubs: [{ loop: "Marketing", path: "swify/memory/projects/marketing-loop.md", title: "Marketing loop" }],
       notes: [
         { path: "swify/memory/loops/marketing/2026-11-30-demo-audit.md", date: "2026-11-30", title: "Demo: site audit", loop: "Marketing", what: "Example note shown while Demo data is on.", qa: "PASS (2026-11-30)", review: "pending", where: "swify/outputs/demo/audit.md" },

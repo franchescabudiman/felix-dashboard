@@ -4,9 +4,7 @@ import {
   BLOCKER_FILES, HANDOFF_RE, ID_RE, checkChoice, decisionText, denied, derive, fromSnapshot, httpError, parseBlocks, parseLines, setStatus, toApproval, toGraph,
   toManual, toSchedule, upcoming, type Block, type Decision, type Origin, type Raw, type Snapshot,
 } from "../server/parse.ts";
-import {
-  FLOWCHART, LOOP_DIRS, LOOP_HUBS, darkHtml, parseLoopNote, pickNewest, sortFeed, titleOf, type LoopFeed, type LoopHub, type LoopName,
-} from "../server/loop-notes.ts";
+import { FLOWCHART, buildFeed, darkHtml } from "../server/loop-notes.ts";
 import { cached, github, toBin, utf8, type GhEnv, type GitHub } from "./github.ts";
 
 /**
@@ -486,21 +484,7 @@ async function health(gh: GitHub, env: Env) {
 // ---------- Businesses (Swify loop results and flowchart) ----------
 
 /** Reads only the two loop folders, the two hub notes and the flowchart file (allowlist in src/server/loop-notes.ts). */
-async function loopFeed(gh: GitHub): Promise<LoopFeed> {
-  const loops = Object.keys(LOOP_DIRS) as LoopName[];
-  const files = (await Promise.all(loops.map(async (loop) => (await gh.list(LOOP_DIRS[loop])).map((name) => ({ loop, name }))))).flat();
-  const notes = (await Promise.all(pickNewest(files).map(async ({ loop, name }) => {
-    const path = `${LOOP_DIRS[loop]}/${name}`;
-    const md = await gh.text(path);
-    return md === null ? null : parseLoopNote(loop, path, md);
-  }))).flatMap((n) => (n ? [n] : []));
-  const hubs: LoopHub[] = [];
-  for (const loop of loops) {
-    const md = await gh.text(LOOP_HUBS[loop]);
-    if (md !== null) hubs.push({ loop, path: LOOP_HUBS[loop], title: titleOf(md, `${loop} loop`) });
-  }
-  return { notes: sortFeed(notes), hubs };
-}
+const loopFeed = (gh: GitHub) => buildFeed((dir) => gh.list(dir), (path) => gh.text(path));
 
 // ---------- Router ----------
 

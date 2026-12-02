@@ -5,7 +5,8 @@ import { toHtml } from "./note-html";
 import { knowledge } from "@/data";
 import type { KnowledgeNode, NoteView } from "@/data";
 
-export function Note({ node, onBack, onOpenLink }: { node: KnowledgeNode; onBack: () => void; onOpenLink: (id: string) => void }) {
+/** `canOpen`: when given, wikilinks it rejects show as plain text. */
+export function Note({ node, onBack, onOpenLink, canOpen }: { node: KnowledgeNode; onBack: () => void; onOpenLink: (id: string) => void; canOpen?: (id: string) => boolean }) {
   const [note, setNote] = useState<NoteView | null>(null);
   const [err, setErr] = useState(false);
   useEffect(() => {
@@ -31,7 +32,7 @@ export function Note({ node, onBack, onOpenLink }: { node: KnowledgeNode; onBack
           const id = (e.target as HTMLElement).closest<HTMLElement>("[data-note]")?.dataset.note;
           if (id) { e.preventDefault(); onOpenLink(id); }
         }}
-        dangerouslySetInnerHTML={{ __html: note ? toHtml(note.markdown, node.title) : err ? "<p>Could not read this note.</p>" : "" }}
+        dangerouslySetInnerHTML={{ __html: note ? toHtml(note.markdown, node.title, canOpen) : err ? "<p>Could not read this note.</p>" : "" }}
       />
     </div>
   );
