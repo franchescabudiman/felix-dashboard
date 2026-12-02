@@ -82,3 +82,15 @@ test("rule: newest-first lists sort through newestFirst() in src/lib/time.ts (sa
     : [])));
   assert.deepEqual(bad, []);
 });
+
+test("rule: HTML from notes reaches the page only through toHtml() or a sandboxed iframe", () => {
+  const bad = walk("src").flatMap((rel) => read(rel).split("\n").flatMap((l, i) => [
+    ...(/dangerouslySetInnerHTML/.test(l) && !/__html: [^}]*\btoHtml\(/.test(l)
+      ? [`${rel}:${i + 1}: raw HTML not built by toHtml(). Render note text with toHtml() from src/components/knowledge/note-html.ts, which escapes every value (stored XSS through a note link, QA 2026-11-26).`] : []),
+    ...(/\bsrcDoc=/.test(l) && !/\bsandbox=""/.test(l)
+      ? [`${rel}:${i + 1}: srcDoc without sandbox="". Give the iframe sandbox="" (no scripts, no same-origin), as in src/components/businesses/BusinessesPage.tsx.`] : []),
+    ...(rel !== "src/components/knowledge/note-html.ts" && /^\s*(export )?(const|function) (esc|toHtml)\b/.test(l)
+      ? [`${rel}:${i + 1}: a second HTML escaper or markdown renderer. Import esc/toHtml from src/components/knowledge/note-html.ts instead (the first copy in Note.tsx did not escape quotes).`] : []),
+  ]));
+  assert.deepEqual(bad, []);
+});
