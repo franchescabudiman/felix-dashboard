@@ -6,7 +6,7 @@ export type { LoopFeed, LoopNote } from "@/server/loop-notes";
 export interface BusinessesSource {
   /** The Swify flowchart page (dark, for a sandboxed iframe), or null when it is not published yet. */
   flowchart(): Promise<string | null>;
-  /** What the Swify marketing and operations loops shipped, newest first, plus their hub notes. */
+  /** What the Swify marketing, operations and legal loops shipped, newest first, plus their hub notes. */
   loops(): Promise<LoopFeed>;
 }
 

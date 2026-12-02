@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { clearCache } from "../src/cloud/github.ts";
 import { handleApi } from "../src/cloud/worker.ts";
-import { darkHtml, parseLoopNote, pickNewest, shippedIds, sortFeed } from "../src/server/loop-notes.ts";
+import { darkHtml, nextRun, parseLoopNote, pickNewest, shippedIds, sortFeed } from "../src/server/loop-notes.ts";
 import { loopFeed, flowchart } from "../src/server/loops.ts";
 // @ts-expect-error plain JS test stub
 import { startFakeCloud } from "./fixtures/fake-cloud.mjs";
@@ -24,6 +24,7 @@ const HTML = `<!doctype html>\n<html lang="en"><head><script>x()</script></head>
 const SECRET = "SECRET-DO-NOT-READ";
 // Shipped lists newest first: a-later shipped after seo-audit on the same day (reverse file-name order would flip them).
 const HUB = "# Marketing loop\n\n## Shipped\nNewest first.\n- 2026-11-30 · [[2026-11-30-a-later]] · Later\n- 2026-11-30 · [[2026-11-30-seo-audit]] · SEO audit\n\n## Other\n- [[2026-11-29-bare]]\n";
+const LEGAL_HUB = "# Legal loop\n\n## Shipped\n- 2026-12-01 · [[2026-12-01-terms]] · Terms\n- 2026-11-30 · [[2026-11-30-zzz-first]] · First\n- 2026-11-30 · [[2026-11-30-aaa-second]] · Second\n";
 
 let root = "";
 let fake: any;
@@ -36,6 +37,12 @@ before(async () => {
   put("swify/memory/loops/operations/notes.txt", SECRET);
   put("swify/memory/loops/marketing/.hidden.md", SECRET);
   put("swify/memory/loops/marketing/2026-11-30-a-later.md", "# Later the same day\n");
+  put("swify/memory/loops/legal/2026-12-01-terms.md", "# Terms draft\nDrafted terms.\n- QA: PASS\n- review: pending\n- Where: `swify/outputs/legal/terms.md`\n");
+  put("swify/memory/loops/legal/2026-11-30-zzz-first.md", "# Legal first\n");
+  put("swify/memory/loops/legal/2026-11-30-aaa-second.md", "# Legal second\n");
+  put("swify/memory/loops/legal/draft.txt", SECRET);
+  put("swify/memory/projects/legal-loop.md", LEGAL_HUB);
+  put("swify/memory/projects/legal.md", SECRET);
   put("swify/memory/projects/marketing-loop.md", HUB);
   put("swify/memory/projects/booking-system.md", SECRET);
   put("memory/people/me.md", SECRET);
@@ -80,10 +87,12 @@ test("flowchart: dark class added to <html> only", () => {
 test("Mac mode reads the loop notes, hubs and flowchart only", async () => {
   process.env.FELIX_DIR = root;
   const f = await loopFeed();
-  assert.deepEqual(f.notes.map((n) => n.path.split("/").pop()), ["2026-12-01-ops.md", "2026-11-30-a-later.md", "2026-11-30-seo-audit.md", "2026-11-29-bare.md"]);
-  assert.equal(f.notes[0].loop, "Operations");
-  assert.equal(f.total, 4);
-  assert.deepEqual(f.hubs.map((h) => h.loop), ["Marketing"]);
+  assert.deepEqual(f.notes.map((n) => n.path.split("/").pop()), ["2026-12-01-terms.md", "2026-12-01-ops.md", "2026-11-30-a-later.md", "2026-11-30-seo-audit.md", "2026-11-30-zzz-first.md", "2026-11-30-aaa-second.md", "2026-11-29-bare.md"]);
+  // Same day: notes listed in a hub come first (in that hub's Shipped order), then unlisted ones; Legal's zzz/aaa order is the hub's, not the file name's.
+  assert.equal(f.notes[1].loop, "Operations");
+  assert.deepEqual(f.notes[0], { path: "swify/memory/loops/legal/2026-12-01-terms.md", date: "2026-12-01", title: "Terms draft", loop: "Legal", what: "Drafted terms.", qa: "PASS", review: "pending", where: "swify/outputs/legal/terms.md" });
+  assert.equal(f.total, 7);
+  assert.deepEqual(f.hubs.map((h) => h.loop), ["Marketing", "Legal"]);
   assert.ok(!JSON.stringify(f).includes(SECRET));
   assert.match((await flowchart())!, /<html class="dark"/);
 });
@@ -95,7 +104,7 @@ test("Mac mode never follows a symlink, even one inside Felix's folder", async (
   try {
     const f = await loopFeed();
     assert.ok(!JSON.stringify(f).includes(SECRET));
-    assert.equal(f.notes.length, 4);
+    assert.equal(f.notes.length, 7);
   } finally {
     fs.unlinkSync(link);
   }
@@ -120,17 +129,18 @@ test("cloud mode: same feed, and GitHub is asked only for allowlisted paths", as
   fake.requests.length = 0;
   const feed = (await get("/businesses/loops")).json;
   assert.deepEqual(feed.notes.map((n: any) => n.path), [
-    "swify/memory/loops/operations/2026-12-01-ops.md", "swify/memory/loops/marketing/2026-11-30-a-later.md", "swify/memory/loops/marketing/2026-11-30-seo-audit.md",
+    "swify/memory/loops/legal/2026-12-01-terms.md", "swify/memory/loops/operations/2026-12-01-ops.md",
+    "swify/memory/loops/marketing/2026-11-30-a-later.md", "swify/memory/loops/marketing/2026-11-30-seo-audit.md", "swify/memory/loops/legal/2026-11-30-zzz-first.md", "swify/memory/loops/legal/2026-11-30-aaa-second.md",
     "swify/memory/loops/marketing/2026-11-29-bare.md",
   ]);
-  assert.equal(feed.total, 4);
-  assert.equal(feed.hubs.length, 1);
+  assert.equal(feed.total, 7);
+  assert.equal(feed.hubs.length, 2);
   assert.ok(!JSON.stringify(feed).includes(SECRET));
   const html = (await get("/businesses/flowchart")).json.html;
   assert.match(html, /<html class="dark"/);
   const asked: string[] = fake.requests.filter((r: string) => r.includes("/contents/"));
   assert.ok(asked.length >= 5);
-  for (const p of asked) assert.match(p, /\/contents\/(swify\/memory\/loops\/(marketing|operations)(\/[\w.-]+\.md)?|swify\/memory\/projects\/(marketing|operations)-loop\.md|outputs\/felix\/swify-workflows-flowchart\.html)$/, p);
+  for (const p of asked) assert.match(p, /\/contents\/(swify\/memory\/loops\/(marketing|operations|legal)(\/[\w.-]+\.md)?|swify\/memory\/projects\/(marketing|operations|legal)-loop\.md|outputs\/felix\/swify-workflows-flowchart\.html)$/, p);
 });
 
 test("cloud mode: flowchart not published yet gives html null", async () => {
@@ -140,4 +150,34 @@ test("cloud mode: flowchart not published yet gives html null", async () => {
   const res = await handleApi(new Request("https://felix-agent.pages.dev/api/cloud/businesses/flowchart"), f2.env());
   assert.deepEqual(await res.json(), { html: null });
   f2.close();
+});
+
+test("Legal folder and hub missing or empty: empty feed, no errors (Mac and cloud)", async () => {
+  const r = fs.mkdtempSync(path.join(os.tmpdir(), "felix-biz-empty-"));
+  fs.mkdirSync(path.join(r, "swify/memory/loops/legal"), { recursive: true });
+  process.env.FELIX_DIR = r;
+  assert.deepEqual(await loopFeed(), { notes: [], hubs: [], total: 0 });
+  fs.rmSync(path.join(r, "swify/memory/loops/legal"), { recursive: true });
+  assert.deepEqual(await loopFeed(), { notes: [], hubs: [], total: 0 });
+  const f = await startFakeCloud({ root: r });
+  clearCache();
+  const res = await handleApi(new Request("https://felix-agent.pages.dev/api/cloud/businesses/loops"), f.env());
+  assert.deepEqual(await res.json(), { notes: [], hubs: [], total: 0 });
+  f.close();
+  process.env.FELIX_DIR = root;
+});
+
+test("Legal next run: daily to 17 Dec (LA time), then Mondays", () => {
+  const at = (iso: string) => nextRun("Legal", 8 * 60 + 41, new Date(iso));
+  assert.equal(at("2026-12-02T15:00:00Z"), "today"); // 7:00 AM LA
+  assert.equal(at("2026-12-02T14:00:00Z"), "today"); // 6:00 AM LA
+  assert.equal(at("2026-12-02T17:00:00Z"), "tomorrow"); // 9:00 AM LA, run has passed
+  assert.equal(at("2026-12-17T14:00:00Z"), "today"); // 17 Dec 6:00 AM LA
+  assert.equal(at("2026-12-17T18:00:00Z"), "Mon 21 Dec"); // after the last daily run: next Monday
+  assert.equal(at("2026-12-16T18:00:00Z"), "tomorrow"); // 16 Dec, 10:00 AM LA: 17 Dec still daily
+  assert.equal(at("2026-12-21T14:00:00Z"), "today"); // Monday 6:00 AM LA
+  assert.equal(at("2026-12-21T18:00:00Z"), "Mon 28 Dec");
+  assert.equal(at("2026-12-20T18:00:00Z"), "tomorrow"); // Sunday -> Monday
+  assert.equal(at("2026-12-18T07:30:00Z"), "Mon 21 Dec"); // 11:30 PM LA on 17 Dec: run passed
+  assert.equal(nextRun("Marketing", 11 * 60 + 23, new Date("2026-12-30T00:00:00Z")), "tomorrow");
 });

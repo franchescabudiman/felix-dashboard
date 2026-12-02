@@ -2,9 +2,9 @@
  * Swify loop results: pure helpers shared by the Mac server (fs) and the cloud worker (GitHub). No node or web APIs here.
  * Only these paths are ever read for the Businesses page (the cloud adapter's allowlist).
  */
-export type LoopName = "Marketing" | "Operations";
-export const LOOP_DIRS: Record<LoopName, string> = { Marketing: "swify/memory/loops/marketing", Operations: "swify/memory/loops/operations" };
-export const LOOP_HUBS: Record<LoopName, string> = { Marketing: "swify/memory/projects/marketing-loop.md", Operations: "swify/memory/projects/operations-loop.md" };
+export type LoopName = "Marketing" | "Operations" | "Legal";
+export const LOOP_DIRS: Record<LoopName, string> = { Marketing: "swify/memory/loops/marketing", Operations: "swify/memory/loops/operations", Legal: "swify/memory/loops/legal" };
+export const LOOP_HUBS: Record<LoopName, string> = { Marketing: "swify/memory/projects/marketing-loop.md", Operations: "swify/memory/projects/operations-loop.md", Legal: "swify/memory/projects/legal-loop.md" };
 export const FLOWCHART = "outputs/felix/swify-workflows-flowchart.html";
 /** A note file name the feed will read: plain .md, no dots first, no slashes. */
 export const NOTE_FILE = /^[A-Za-z0-9][\w.-]*\.md$/;
@@ -54,7 +54,7 @@ export function parseLoopNote(loop: LoopName, path: string, md: string): LoopNot
   };
 }
 
-/** The newest `max` files across both loops (names start with the date, so the name sorts by date). */
+/** The newest `max` files across all loops (names start with the date, so the name sorts by date). */
 export function pickNewest(files: { loop: LoopName; name: string }[], max = FEED_MAX) {
   return files.filter((f) => NOTE_FILE.test(f.name)).sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0)).slice(0, max);
 }
@@ -93,3 +93,18 @@ export async function buildFeed(list: (dir: string) => Promise<string[]>, read: 
 
 /** The flowchart for a sandboxed iframe with no scripts: its dark theme is a class on <html>, which its own script cannot set here. */
 export const darkHtml = (html: string) => html.replace(/<html(?![^>]*\bclass=)/i, '<html class="dark"');
+
+/** Legal runs daily through 17 Dec 2026 (the soft launch counts as a run day), then Mondays only. shortcut: hard-coded like the run times on the page; change both if the routine moves. */
+const LEGAL_LAST_DAILY = Date.UTC(2026, 11, 17);
+
+/** When a loop next runs, in Los Angeles time: "today", "tomorrow", or a date like "Mon 21 Dec" (Legal's Mondays). `runMin` is minutes after midnight. */
+export function nextRun(name: LoopName, runMin: number, now = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(now).map((x) => [x.type, x.value]));
+  const DAY = 86400000;
+  const today = Date.UTC(+p.year, +p.month - 1, +p.day); // a calendar date held as UTC midnight, so +DAY is exactly one day
+  let day = today + (+p.hour * 60 + +p.minute < runMin ? 0 : DAY);
+  if (name === "Legal" && day > LEGAL_LAST_DAILY) while (new Date(day).getUTCDay() !== 1) day += DAY;
+  if (day === today) return "today";
+  if (day === today + DAY) return "tomorrow";
+  return new Date(day).toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+}

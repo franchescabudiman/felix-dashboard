@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { businesses, useSource } from "@/data";
 import type { KnowledgeNode } from "@/data";
 import type { LoopFeed, LoopNote } from "@/data/businesses";
+import { nextRun, type LoopName } from "@/server/loop-notes";
 import { Note } from "@/components/knowledge/Note";
 import { useHydrated } from "@/lib/settings";
 
@@ -19,14 +20,12 @@ const Card = ({ title, corner, children }: { title: string; corner?: ReactNode; 
 const Quiet = ({ children }: { children: ReactNode }) => <p className="text-[13px] text-ink-3">{children}</p>;
 
 // shortcut: the run times are written here, not read from schedules.json (it lists Felix's own jobs, not these cloud loops); update if a routine moves.
-const RUNS = [{ name: "Marketing", at: "11:23 AM", min: 11 * 60 + 23 }, { name: "Operations", at: "2:17 PM", min: 14 * 60 + 17 }];
-
-/** "today" or "tomorrow" in Los Angeles, since both loops run daily on LA time. */
-function nextDay(runMin: number) {
-  const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date());
-  const now = +p.find((x) => x.type === "hour")!.value * 60 + +p.find((x) => x.type === "minute")!.value;
-  return now < runMin ? "today" : "tomorrow";
-}
+// Legal's "until 17 Dec, then Mondays" rule lives in nextRun (src/server/loop-notes.ts).
+const RUNS: { name: LoopName; at: string; min: number; note?: string }[] = [
+  { name: "Marketing", at: "11:23 AM", min: 11 * 60 + 23 },
+  { name: "Operations", at: "2:17 PM", min: 14 * 60 + 17 },
+  { name: "Legal", at: "8:41 AM", min: 8 * 60 + 41, note: "daily until 17 Dec, then Mondays" },
+];
 
 function NextRuns() {
   const hydrated = useHydrated(); // the time differs between the build and the browser
@@ -36,7 +35,7 @@ function NextRuns() {
       {RUNS.map((r, i) => (
         <span key={r.name}>
           {i > 0 && " · "}
-          <span className="text-ink-2">{r.name}</span> <span className="tabular">{r.at}</span>{hydrated && <> {nextDay(r.min)}</>}
+          <span className="text-ink-2">{r.name}</span> <span className="tabular">{r.at}</span>{hydrated && <> {nextRun(r.name, r.min)}</>}{r.note && ` (${r.note})`}
         </span>
       ))}
     </p>
@@ -86,7 +85,7 @@ function Flowchart() {
   );
 }
 
-const FILTERS = ["All", "Marketing", "Operations", "Needs review"] as const;
+const FILTERS = ["All", "Marketing", "Operations", "Legal", "Needs review"] as const;
 type Filter = (typeof FILTERS)[number];
 
 const fmtDate = (d: string) => (d ? new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—");
