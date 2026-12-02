@@ -1,5 +1,5 @@
-import { getJson, makeSource } from "./source";
-import type { LoopFeed } from "@/server/loop-notes";
+import { emit, getJson, makeSource, postJson } from "./source";
+import type { LoopFeed, ReviewAction } from "@/server/loop-notes";
 
 export type { LoopFeed, LoopNote } from "@/server/loop-notes";
 
@@ -8,7 +8,14 @@ export interface BusinessesSource {
   flowchart(): Promise<string | null>;
   /** What the Swify marketing, operations and legal loops shipped, newest first, plus their hub notes. */
   loops(): Promise<LoopFeed>;
+  /** Marks one loop note reviewed (or pending again). Resolves only after the note is saved; throws the server's plain-English error. */
+  review(path: string, action: ReviewAction): Promise<void>;
 }
+
+const demoNotes: LoopFeed["notes"] = [
+  { path: "swify/memory/loops/marketing/2026-11-30-demo-audit.md", date: "2026-11-30", title: "Demo: site audit", loop: "Marketing", what: "Example note shown while Demo data is on.", qa: "PASS (2026-11-30)", review: "pending", where: "swify/outputs/demo/audit.md" },
+  { path: "swify/memory/loops/operations/2026-11-29-demo-checklist.md", date: "2026-11-29", title: "Demo: launch checklist", loop: "Operations", what: "Another example note.", qa: "PASS (2026-11-29)", review: "reviewed", where: "branch demo/checklist" },
+];
 
 const mock: BusinessesSource = {
   async flowchart() {
@@ -18,11 +25,12 @@ const mock: BusinessesSource = {
     return {
       total: 2,
       hubs: [{ loop: "Marketing", path: "swify/memory/projects/marketing-loop.md", title: "Marketing loop" }],
-      notes: [
-        { path: "swify/memory/loops/marketing/2026-11-30-demo-audit.md", date: "2026-11-30", title: "Demo: site audit", loop: "Marketing", what: "Example note shown while Demo data is on.", qa: "PASS (2026-11-30)", review: "pending", where: "swify/outputs/demo/audit.md" },
-        { path: "swify/memory/loops/operations/2026-11-29-demo-checklist.md", date: "2026-11-29", title: "Demo: launch checklist", loop: "Operations", what: "Another example note.", qa: "PASS (2026-11-29)", review: "reviewed", where: "branch demo/checklist" },
-      ],
+      notes: demoNotes.map((n) => ({ ...n })),
     };
+  },
+  async review(path, action) {
+    demoNotes.find((n) => n.path === path)!.review = action;
+    emit("knowledge");
   },
 };
 
@@ -31,6 +39,10 @@ const real: BusinessesSource = {
     return (await getJson<{ html: string | null }>("/api/businesses/flowchart")).html;
   },
   loops: () => getJson<LoopFeed>("/api/businesses/loops"),
+  async review(path, action) {
+    await postJson("/api/businesses/review", { path, action });
+    emit("knowledge");
+  },
 };
 
 const cloud: BusinessesSource = {
@@ -38,6 +50,10 @@ const cloud: BusinessesSource = {
     return (await getJson<{ html: string | null }>("/api/cloud/businesses/flowchart")).html;
   },
   loops: () => getJson<LoopFeed>("/api/cloud/businesses/loops"),
+  async review(path, action) {
+    await postJson("/api/cloud/businesses/review", { path, action });
+    emit("knowledge");
+  },
 };
 
 // Follows the Knowledge panel's setting: both read Felix's notes, and a new demo toggle would turn demo on for settings saved before it existed.

@@ -1,12 +1,12 @@
 "use client";
 import { ChevronLeft } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toHtml } from "./note-html";
 import { knowledge } from "@/data";
 import type { KnowledgeNode, NoteView } from "@/data";
 
-/** `canOpen`: when given, wikilinks it rejects show as plain text. */
-export function Note({ node, onBack, onOpenLink, canOpen }: { node: KnowledgeNode; onBack: () => void; onOpenLink: (id: string) => void; canOpen?: (id: string) => boolean }) {
+/** `canOpen`: when given, wikilinks it rejects show as plain text. `aside`: extra controls on the top row (the Businesses tab's review button). */
+export function Note({ node, onBack, onOpenLink, canOpen, aside }: { node: KnowledgeNode; onBack: () => void; onOpenLink: (id: string) => void; canOpen?: (id: string) => boolean; aside?: ReactNode }) {
   const [note, setNote] = useState<NoteView | null>(null);
   const [err, setErr] = useState(false);
   useEffect(() => {
@@ -17,13 +17,14 @@ export function Note({ node, onBack, onOpenLink, canOpen }: { node: KnowledgeNod
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <button type="button" onClick={onBack} className="-ml-1 flex items-center gap-1 text-[12.5px] text-ink-2 transition-colors hover:text-ink">
           <ChevronLeft width={15} height={15} aria-hidden /> Back
         </button>
         {note?.absPath && mac && (
           <a href={`obsidian://open?path=${encodeURIComponent(note.absPath)}`} className="text-[12px] text-accent-text hover:underline">Open in Obsidian</a>
         )}
+        {aside}
       </div>
       <h2 className="mt-3 text-[16px] font-semibold">{node.title}</h2>
       <div

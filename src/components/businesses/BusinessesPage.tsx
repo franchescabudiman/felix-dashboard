@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { businesses, useSource } from "@/data";
 import type { KnowledgeNode } from "@/data";
 import type { LoopFeed, LoopNote } from "@/data/businesses";
-import { nextRun, type LoopName } from "@/server/loop-notes";
+import { legalRuns, nextRun, type ReviewAction } from "@/server/loop-notes";
 import { Note } from "@/components/knowledge/Note";
 import { useHydrated } from "@/lib/settings";
 
@@ -20,24 +20,24 @@ const Card = ({ title, corner, children }: { title: string; corner?: ReactNode; 
 const Quiet = ({ children }: { children: ReactNode }) => <p className="text-[13px] text-ink-3">{children}</p>;
 
 // shortcut: the run times are written here, not read from schedules.json (it lists Felix's own jobs, not these cloud loops); update if a routine moves.
-// Legal's "until 17 Dec, then Mondays" rule lives in nextRun (src/server/loop-notes.ts).
-const RUNS: { name: LoopName; at: string; min: number; note?: string }[] = [
+// Legal's schedule (every 3 h until 17 Dec, then Mondays) lives in legalRuns (src/server/loop-notes.ts).
+const RUNS = [
   { name: "Marketing", at: "11:23 AM", min: 11 * 60 + 23 },
   { name: "Operations", at: "2:17 PM", min: 14 * 60 + 17 },
-  { name: "Legal", at: "8:41 AM", min: 8 * 60 + 41, note: "daily until 17 Dec, then Mondays" },
 ];
 
 function NextRuns() {
   const hydrated = useHydrated(); // the time differs between the build and the browser
+  const legal = hydrated ? legalRuns() : null;
   return (
     <p className="mt-1 text-[13px] text-ink-3">
       Next runs, Los Angeles time:{" "}
-      {RUNS.map((r, i) => (
+      {RUNS.map((r) => (
         <span key={r.name}>
-          {i > 0 && " · "}
-          <span className="text-ink-2">{r.name}</span> <span className="tabular">{r.at}</span>{hydrated && <> {nextRun(r.name, r.min)}</>}{r.note && ` (${r.note})`}
+          <span className="text-ink-2">{r.name}</span> <span className="tabular">{r.at}</span>{hydrated && <> {nextRun(r.min)}</>} ·{" "}
         </span>
       ))}
+      <span className="text-ink-2">Legal</span> {legal ? <>{legal.when} <span className="tabular">(next {legal.next})</span></> : "every 3 h until 17 Dec, then Mondays 8:41 AM"}
     </p>
   );
 }
@@ -91,10 +91,27 @@ type Filter = (typeof FILTERS)[number];
 const fmtDate = (d: string) => (d ? new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—");
 const qaDot = (qa: string) => (/^pass/i.test(qa) ? "bg-st-ok" : /^fail/i.test(qa) ? "bg-st-fail" : "bg-st-done");
 
-function Row({ n, onOpen }: { n: LoopNote; onOpen: () => void }) {
+/** Slot per note path: "saving" while the write runs, or the plain-English reason it failed. A note with no slot is idle. */
+type Slot = "saving" | { error: string };
+
+/** The Mark reviewed / Mark pending button with its own Saving… and error text; shown only when the action applies. */
+function ReviewButton({ action, slot, onRun, className = "" }: { action: ReviewAction; slot?: Slot; onRun: () => void; className?: string }) {
+  const saving = slot === "saving";
   return (
-    <li>
-      <button type="button" onClick={onOpen} className="group flex w-full items-start gap-3 border-b border-line px-1 py-3.5 text-left transition-colors hover:bg-hover/60 md:gap-4 md:px-2">
+    <div className={className}>
+      <button type="button" disabled={saving} onClick={onRun}
+        className="flex h-9 items-center rounded-full border border-line px-3.5 text-[12.5px] text-accent-text transition-colors hover:border-line-strong hover:text-ink disabled:text-ink-3 md:h-8 md:text-[12px]">
+        {saving ? "Saving…" : action === "reviewed" ? "Mark reviewed" : "Mark pending"}
+      </button>
+      {slot && slot !== "saving" && <p role="alert" className="mt-1.5 text-[12.5px] text-st-fail">Not saved. {slot.error}</p>}
+    </div>
+  );
+}
+
+function Row({ n, onOpen, slot, onReview }: { n: LoopNote; onOpen: () => void; slot?: Slot; onReview: () => void }) {
+  return (
+    <li className="border-b border-line transition-colors hover:bg-hover/60">
+      <button type="button" onClick={onOpen} className="group flex w-full items-start gap-3 px-1 py-3.5 text-left md:gap-4 md:px-2">
         <time dateTime={n.date} className="tabular hidden w-[46px] shrink-0 pt-px font-mono text-[12px] text-ink-3 md:block">{fmtDate(n.date)}</time>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-baseline gap-x-2.5">
@@ -116,6 +133,8 @@ function Row({ n, onOpen }: { n: LoopNote; onOpen: () => void }) {
         </span>
         <ChevronRight width={15} height={15} aria-hidden className="mt-1 shrink-0 text-ink-4 transition-colors group-hover:text-ink-2" />
       </button>
+      {/* A sibling of the open button, not inside it: a button cannot hold a button. Lines up under the text column. */}
+      {n.review === "pending" && <ReviewButton action="reviewed" slot={slot} onRun={onReview} className="-mt-1.5 px-1 pb-3.5 md:pl-[70px] md:pr-2" />}
     </li>
   );
 }
@@ -124,15 +143,38 @@ function Results() {
   const { data, error } = useSource(() => businesses.loops(), "knowledge");
   const [filter, setFilter] = useState<Filter>("All");
   const [reading, setReading] = useState<{ path: string; title: string; what: string } | null>(null);
+  const [slots, setSlots] = useState<Record<string, Slot>>({});
+  // Review states the server has confirmed, shown until a fresh feed agrees (the cloud may serve a cached feed for up to 30 s).
+  const [saved, setSaved] = useState<Record<string, ReviewAction>>({});
+  const [notice, setNotice] = useState("");
+  const [rev, setRev] = useState(0); // bumped after each save so the open note is read again
 
+  const patched = useMemo(() => data && { ...data, notes: data.notes.map((n) => (saved[n.path] ? { ...n, review: saved[n.path] } : n)) }, [data, saved]);
   // A failed background refresh clears `data`; the open note stays, using the last feed that loaded.
   const last = useRef<LoopFeed | undefined>(undefined);
-  if (data) last.current = data;
-  const feed = data ?? last.current;
+  if (patched) last.current = patched;
+  const feed = patched ?? last.current;
+  useEffect(() => {
+    if (data && Object.keys(saved).length) setSaved((s) => Object.fromEntries(Object.entries(s).filter(([p, r]) => data.notes.find((n) => n.path === p)?.review !== r)));
+  }, [data, saved]);
   // A new object on every render would make the note reload (and flash) on every refresh.
   const node = useMemo<KnowledgeNode | null>(() => reading && { id: reading.path, label: reading.title, title: reading.title, kind: "project", category: "Projects & businesses", summary: reading.what, isMe: false, isProject: false, path: reading.path }, [reading]);
 
-  const open = (path: string, title: string, what = "") => setReading({ path, title, what });
+  const open = (path: string, title: string, what = "") => { setNotice(""); setReading({ path, title, what }); };
+  // The click saves to Felix's note; the page says Reviewed only after the server confirms (never before).
+  const mark = async (n: LoopNote, action: ReviewAction) => {
+    setNotice("");
+    setSlots((s) => ({ ...s, [n.path]: "saving" }));
+    try {
+      await businesses.review(n.path, action);
+      setSaved((s) => ({ ...s, [n.path]: action }));
+      setRev((r) => r + 1);
+      setSlots(({ [n.path]: _, ...rest }) => rest);
+      setNotice(action === "reviewed" ? `Reviewed: ${n.title}` : `Back to pending: ${n.title}`);
+    } catch (e) {
+      setSlots((s) => ({ ...s, [n.path]: { error: (e as Error).message } }));
+    }
+  };
   // Wikilinks inside a note (e.g. [[marketing-loop]]) open when they match a note or hub in this feed; others show as plain text.
   const find = (f: LoopFeed, id: string) => [...f.notes, ...f.hubs].find((x) => x.path.split("/").pop() === `${id}.md`);
   const link = (f: LoopFeed, id: string) => {
@@ -141,17 +183,24 @@ function Results() {
   };
 
   if (node && feed) {
+    const cur = feed.notes.find((n) => n.path === node.id);
+    const aside = cur && cur.review && (
+      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+        <span className={`text-[12.5px] ${cur.review === "pending" ? "text-accent-text" : "text-ink-3"}`}>{cur.review === "pending" ? "Review pending" : "Reviewed"}</span>
+        <ReviewButton action={cur.review === "pending" ? "reviewed" : "pending"} slot={slots[cur.path]} onRun={() => mark(cur, cur.review === "pending" ? "reviewed" : "pending")} />
+      </div>
+    );
     return (
       <Card title="Loop results">
         <div className="min-h-[320px] md:min-h-[420px]">
-          <Note node={node} onBack={() => setReading(null)} onOpenLink={(id) => link(feed, id)} canOpen={(id) => !!find(feed, id)} />
+          <Note key={`${node.id}:${rev}`} node={node} onBack={() => setReading(null)} onOpenLink={(id) => link(feed, id)} canOpen={(id) => !!find(feed, id)} aside={aside} />
         </div>
       </Card>
     );
   }
 
-  const count = (f: Filter) => data?.notes.filter((n) => (f === "Needs review" ? n.review === "pending" : f === "All" || n.loop === f)).length ?? 0;
-  const shown = data?.notes.filter((n) => (filter === "Needs review" ? n.review === "pending" : filter === "All" || n.loop === filter)) ?? [];
+  const count = (f: Filter) => patched?.notes.filter((n) => (f === "Needs review" ? n.review === "pending" : f === "All" || n.loop === f)).length ?? 0;
+  const shown = patched?.notes.filter((n) => (filter === "Needs review" ? n.review === "pending" : filter === "All" || n.loop === filter)) ?? [];
 
   return (
     <Card
@@ -172,9 +221,10 @@ function Results() {
           </button>
         ))}
       </div>
+      <p role="status" className="mt-2 text-[12.5px] text-ink-3 empty:hidden">{notice}</p>
       {shown.length ? (
         <>
-          <ul className="mt-2">{shown.map((n) => <Row key={n.path} n={n} onOpen={() => open(n.path, n.title, n.what)} />)}</ul>
+          <ul className="mt-2">{shown.map((n) => <Row key={n.path} n={n} slot={slots[n.path]} onOpen={() => open(n.path, n.title, n.what)} onReview={() => mark(n, "reviewed")} />)}</ul>
           {data && data.total > data.notes.length && <p className="tabular mt-3 text-[12px] text-ink-3">Showing the newest {data.notes.length} of {data.total} notes.</p>}
         </>
       ) : data ? (

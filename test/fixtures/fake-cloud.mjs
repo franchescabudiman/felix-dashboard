@@ -36,7 +36,7 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
   const commits = [{ sha: "c0".padEnd(40, "0"), message: "initial", at: new Date(Date.now() - 3600_000).toISOString(), files: new Map(files), paths: [...files.keys()] }];
   const fires = [];
   const requests = [];
-  let conflictNext = false;
+  let conflicts = 0; // how many of the next writes GitHub refuses with a 409
   const opts = { replyAfterMs, fireStatus };
   const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "fake-kid", alg: "RS256", use: "sig" };
@@ -72,7 +72,7 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
           const b = JSON.parse(await body(req));
           return send(res, 200, commit(b.message ?? "Felix auto-backup", { [b.path]: Buffer.from(b.content) }).sha);
         }
-        if (u.pathname === "/_fake/conflict") return (conflictNext = true), send(res, 200, "ok");
+        if (u.pathname === "/_fake/conflict") return (conflicts = 1), send(res, 200, "ok");
         if (u.pathname === "/_fake/file") {
           const f = files.get(u.searchParams.get("path"));
           return f ? send(res, 200, f, "text/plain") : send(res, 404, "missing");
@@ -112,8 +112,8 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
       if (kind === "contents" && req.method === "PUT") {
         const b = JSON.parse(await body(req));
         const cur = files.get(p);
-        if (conflictNext || (cur && b.sha !== blobSha(cur))) {
-          conflictNext = false;
+        if (conflicts > 0 || (cur && b.sha !== blobSha(cur))) {
+          if (conflicts > 0) conflicts--;
           return send(res, 409, { message: `${p} does not match ${b.sha}` });
         }
         if (cur && !b.sha) return send(res, 422, { message: "sha wasn't supplied" });
@@ -157,8 +157,8 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
     file: (p) => files.get(p)?.toString("utf8") ?? null,
     commits: () => commits.map(({ files: _f, paths: _p, ...c }) => c),
     felixCommit: (p, content, message = "Felix auto-backup") => commit(message, { [p]: Buffer.from(content) }),
-    conflictNext: () => (conflictNext = true),
-    reset: () => ((files = load(root)), commits.splice(1), (fires.length = 0)),
+    conflictNext: (n = 1) => (conflicts = n),
+    reset: () => ((files = load(root)), commits.splice(1), (fires.length = 0), (conflicts = 0)),
     close: () => new Promise((r) => server.close(r)),
   };
 }

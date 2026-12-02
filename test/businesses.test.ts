@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { clearCache } from "../src/cloud/github.ts";
 import { handleApi } from "../src/cloud/worker.ts";
-import { darkHtml, nextRun, parseLoopNote, pickNewest, shippedIds, sortFeed } from "../src/server/loop-notes.ts";
+import { darkHtml, legalRuns, nextRun, parseLoopNote, pickNewest, shippedIds, sortFeed } from "../src/server/loop-notes.ts";
 import { loopFeed, flowchart } from "../src/server/loops.ts";
 // @ts-expect-error plain JS test stub
 import { startFakeCloud } from "./fixtures/fake-cloud.mjs";
@@ -167,17 +167,26 @@ test("Legal folder and hub missing or empty: empty feed, no errors (Mac and clou
   process.env.FELIX_DIR = root;
 });
 
-test("Legal next run: daily to 17 Dec (LA time), then Mondays", () => {
-  const at = (iso: string) => nextRun("Legal", 8 * 60 + 41, new Date(iso));
-  assert.equal(at("2026-12-02T15:00:00Z"), "today"); // 7:00 AM LA
-  assert.equal(at("2026-12-02T14:00:00Z"), "today"); // 6:00 AM LA
-  assert.equal(at("2026-12-02T17:00:00Z"), "tomorrow"); // 9:00 AM LA, run has passed
-  assert.equal(at("2026-12-17T14:00:00Z"), "today"); // 17 Dec 6:00 AM LA
-  assert.equal(at("2026-12-17T18:00:00Z"), "Mon 21 Dec"); // after the last daily run: next Monday
-  assert.equal(at("2026-12-16T18:00:00Z"), "tomorrow"); // 16 Dec, 10:00 AM LA: 17 Dec still daily
-  assert.equal(at("2026-12-21T14:00:00Z"), "today"); // Monday 6:00 AM LA
-  assert.equal(at("2026-12-21T18:00:00Z"), "Mon 28 Dec");
-  assert.equal(at("2026-12-20T18:00:00Z"), "tomorrow"); // Sunday -> Monday
-  assert.equal(at("2026-12-18T07:30:00Z"), "Mon 21 Dec"); // 11:30 PM LA on 17 Dec: run passed
-  assert.equal(nextRun("Marketing", 11 * 60 + 23, new Date("2026-12-30T00:00:00Z")), "tomorrow");
+test("Legal schedule: every 3 h from 7:41 to 22:41 LA through 17 Dec, then Mondays 8:41", () => {
+  const at = (iso: string) => legalRuns(new Date(iso));
+  const daily = "every 3 h, 7:41 AM to 10:41 PM, until 17 Dec";
+  assert.deepEqual(at("2026-12-02T13:00:00Z"), { when: daily, next: "7:41 AM" }); // 5:00 AM LA
+  assert.deepEqual(at("2026-12-02T16:00:00Z"), { when: daily, next: "10:41 AM" }); // 8:00 AM LA
+  assert.deepEqual(at("2026-12-02T20:00:00Z"), { when: daily, next: "1:41 PM" }); // noon LA
+  assert.deepEqual(at("2026-12-02T21:41:00Z"), { when: daily, next: "4:41 PM" }); // exactly 1:41 PM LA: that run has started
+  assert.deepEqual(at("2026-12-03T05:00:00Z"), { when: daily, next: "10:41 PM" }); // 9:00 PM LA
+  assert.deepEqual(at("2026-12-03T07:00:00Z"), { when: daily, next: "7:41 AM tomorrow" }); // 11:00 PM LA, last run done
+  assert.deepEqual(at("2026-12-17T14:00:00Z"), { when: daily, next: "7:41 AM" }); // 17 Dec 6:00 AM LA: launch day still runs
+  assert.deepEqual(at("2026-12-17T20:00:00Z"), { when: daily, next: "1:41 PM" });
+  assert.deepEqual(at("2026-12-18T07:00:00Z"), { when: "Mondays 8:41 AM", next: "8:41 AM Mon 21 Dec" }); // 11:00 PM LA on 17 Dec: last daily run done
+  assert.deepEqual(at("2026-12-17T07:30:00Z"), { when: daily, next: "7:41 AM tomorrow" }); // 11:30 PM LA on 16 Dec: 17 Dec is still daily
+  assert.deepEqual(at("2026-12-19T20:00:00Z"), { when: "Mondays 8:41 AM", next: "8:41 AM Mon 21 Dec" }); // Saturday
+  assert.deepEqual(at("2026-12-20T20:00:00Z"), { when: "Mondays 8:41 AM", next: "8:41 AM tomorrow" }); // Sunday
+  assert.deepEqual(at("2026-12-21T14:00:00Z"), { when: "Mondays 8:41 AM", next: "8:41 AM" }); // Monday 6:00 AM LA
+  assert.deepEqual(at("2026-12-21T18:00:00Z"), { when: "Mondays 8:41 AM", next: "8:41 AM Mon 28 Dec" }); // Monday 10:00 AM LA, run passed
+});
+
+test("next run of a once-a-day loop (LA time)", () => {
+  assert.equal(nextRun(11 * 60 + 23, new Date("2026-12-30T00:00:00Z")), "tomorrow"); // 4:00 PM LA, run passed
+  assert.equal(nextRun(11 * 60 + 23, new Date("2026-12-30T17:00:00Z")), "today"); // 9:00 AM LA
 });

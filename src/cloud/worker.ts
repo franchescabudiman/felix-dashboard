@@ -4,14 +4,14 @@ import {
   BLOCKER_FILES, HANDOFF_RE, ID_RE, checkChoice, decisionText, denied, derive, fromSnapshot, httpError, parseBlocks, parseLines, setStatus, toApproval, toGraph,
   toManual, toSchedule, upcoming, type Block, type Decision, type Origin, type Raw, type Snapshot,
 } from "../server/parse.ts";
-import { FLOWCHART, buildFeed, darkHtml } from "../server/loop-notes.ts";
+import { FLOWCHART, buildFeed, darkHtml, isLoopNotePath, setReview } from "../server/loop-notes.ts";
 import { cached, github, toBin, utf8, type GhEnv, type GitHub } from "./github.ts";
 
 /**
  * The cloud dashboard's API (/api/cloud/*). Runs in the Cloudflare Pages worker (src/cloud/entry.ts, behind Access) and,
  * on the Mac, behind the loopback-only Next route src/app/api/cloud/[...path]/route.ts. Web APIs only.
  * It reads Felix's private repo and writes only: the `status:` line of a Felix approval, the dashboard inbox
- * (memory/inbox/chat.md) and schedules.json. Swify's files are never written. It never calls a model; a chat message
+ * (memory/inbox/chat.md), schedules.json and the `- review:` line of a Swify loop note. Swify's other files are never written. It never calls a model; a chat message
  * may wake Felix's main lane through its routine trigger (the user pressed Send); the message text is never sent there.
  */
 export interface Env extends GhEnv {
@@ -486,6 +486,27 @@ async function health(gh: GitHub, env: Env) {
 /** Reads only the two loop folders, the two hub notes and the flowchart file (allowlist in src/server/loop-notes.ts). */
 const loopFeed = (gh: GitHub) => buildFeed((dir) => gh.list(dir), (path) => gh.text(path));
 
+/**
+ * Flips one loop note's review line with a sha-checked commit on main. Only the loop note allowlist is writable; the
+ * server re-validates the path and action. On a conflict (Felix committed in between) it re-reads and retries once.
+ */
+async function reviewNote(gh: GitHub, body: Record<string, unknown>) {
+  const { path, action } = body;
+  if (!isLoopNotePath(path)) throw httpError(400, "That is not a Swify loop note, so nothing was changed.");
+  if (action !== "reviewed" && action !== "pending") throw httpError(400, "Action must be reviewed or pending.");
+  for (let retried = false; ; retried = true) {
+    const f = await gh.file(path);
+    if (!f) throw httpError(404, "Note not found.");
+    const next = setReview(f.bin, action);
+    try {
+      const saved = await gh.put(path, next, f.sha, `${DASH}${action === "reviewed" ? "Reviewed" : "Review pending"} ${path}`);
+      return { ok: true, review: action, at: saved.at };
+    } catch (e) {
+      if (retried || (e as { status?: number }).status !== 409) throw e;
+    }
+  }
+}
+
 // ---------- Router ----------
 
 export async function handleApi(req: Request, env: Env): Promise<Response> {
@@ -534,6 +555,7 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
         return json({ html: html === null ? null : darkHtml(html) });
       }
       case "GET /businesses/loops": return json(await loopFeed(gh));
+      case "POST /businesses/review": return json(await reviewNote(gh, body));
       case "GET /schedules": return json((await schedules(gh)).entries.map(toSchedule));
       case "POST /schedules": return json(await addSchedule(gh, body));
       case "GET /calendar": return json(await calendar(env, Math.min(10, Math.max(1, Number(q("limit")) || 3))));
