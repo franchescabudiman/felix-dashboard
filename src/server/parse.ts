@@ -26,8 +26,11 @@ export const safeRel = (rel: string, allow: { test(rel: string): boolean }) =>
   !!rel && !rel.includes("\\") && !rel.startsWith("/") && !rel.split("/").some((s) => s === ".." || s === "." || s === "") && !denied(rel) && allow.test(rel);
 /** The note view: .md files under memory/ or swify/memory/. */
 export const NOTE_PATH = /^(swify\/)?memory\/.+\.md$/;
-/** An approval's details_path: .md files under memory/, swify/memory/ or outputs/. */
-export const DETAILS_PATH = /^((swify\/)?memory|outputs)\/.+\.md$/;
+/**
+ * An approval's details_path: .md files under memory/, outputs/, routines/ or drafts/, in Felix's folder or swify/.
+ * Every details_path in Felix's and Swify's blockers.md must pass (test/approvals.test.ts checks the real files).
+ */
+export const DETAILS_PATH = /^(swify\/)?(memory|outputs|routines|drafts)\/.+\.md$/;
 
 // ---- Approval blocks (memory/blockers.md, swify/memory/blockers.md) ----
 /** Blocker files holding ```approval blocks (format: felix/CLAUDE.md, Escalation). Felix's file may be edited here; Swify's never is. */
@@ -165,10 +168,10 @@ export function toApproval(f: Record<string, string>, origin: Origin, options: O
  * FELIX local sets the status. The dashboard never writes these blocks.
  */
 export interface ManualItem { id: string; title: string; summary: string; handoff: string; created: string; status: "waiting" | "picked-up" | "done" | "blocked" }
-export const HANDOFF_RE = /^outputs\/handoffs\/[A-Za-z0-9._-]{1,120}\.md$/;
+export const HANDOFF_RE = /^(swify\/)?outputs\/handoffs\/[A-Za-z0-9._-]{1,120}\.md$/;
 const MANUAL_STATUS = ["waiting", "picked-up", "done", "blocked"] as const;
 
-/** Valid manual blocks only (id, a handoff file under outputs/handoffs/, a known status); `invalid` counts the rest. */
+/** Valid manual blocks only (id, a handoff file under outputs/handoffs/ or swify/outputs/handoffs/, a known status); `invalid` counts the rest. */
 export function toManual(text: string): { items: ManualItem[]; invalid: number } {
   const items: ManualItem[] = [];
   let invalid = 0;

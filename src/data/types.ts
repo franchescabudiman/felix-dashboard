@@ -50,7 +50,7 @@ export interface ManualWork {
   id: string;
   title: string;
   summary: string;
-  /** outputs/handoffs/<file>.md: the steps for FELIX local. */
+  /** outputs/handoffs/<file>.md (or swify/outputs/handoffs/ for Swify work): the steps for FELIX local. */
   handoff: string;
   created: string;
   status: "waiting" | "picked-up" | "done" | "blocked";

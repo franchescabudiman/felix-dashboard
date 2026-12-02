@@ -20,6 +20,20 @@ test("toManual: valid blocks only; handoff must be a file under outputs/handoffs
   const r = toManual(block("M-1", "outputs/handoffs/a.md") + block("M-2", "../../etc/passwd") + block("M-3", "outputs/handoffs/b.md", "maybe") + block("M 4", "outputs/handoffs/c.md"));
   assert.deepEqual(r.items.map((m) => m.id), ["M-1"]);
   assert.equal(r.invalid, 3);
+  // Swify's Mac sittings keep their handoffs under swify/outputs/handoffs/ (real blocks, 2026-11-30).
+  const s = toManual(block("M-20261130-swify-instagram-api", "swify/outputs/handoffs/2026-11-30-swify-instagram-api-setup.md") + block("M-5", "swify/memory/handoffs/x.md"));
+  assert.deepEqual([s.items.map((m) => m.id), s.invalid], [["M-20261130-swify-instagram-api"], 1]);
+});
+
+test("Mac: a Swify handoff under swify/outputs/handoffs/ is read through readFelix", async () => {
+  const { readFelix } = await import("../src/server/felix-dir.ts");
+  const { HANDOFF_RE } = await import("../src/server/parse.ts");
+  const f = tempFelix();
+  const p = "swify/outputs/handoffs/2026-11-30-swify-instagram-api-setup.md";
+  fs.mkdirSync(path.dirname(path.join(f, p)), { recursive: true });
+  fs.writeFileSync(path.join(f, p), "# Sitting 2\n");
+  assert.equal(await readFelix(p, HANDOFF_RE), "# Sitting 2\n");
+  assert.equal(await readFelix("swify/outputs/handoffs/../../.secrets/x.md", HANDOFF_RE), null);
 });
 
 test("Run on this Mac: sending, then sent; the block itself is never edited", async () => {

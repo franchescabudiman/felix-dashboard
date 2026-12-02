@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { decide, loadApprovals, parseBlocks, readDetails, setStatus, visibleApprovals } from "../src/server/approvals.ts";
+import { DETAILS_PATH, HANDOFF_RE, safeRel } from "../src/server/parse.ts";
 import { FIXTURES, REAL_FELIX, tempFelix } from "./helpers.ts";
 
 const ID = "B-20261126-dec-invoices";
@@ -110,6 +111,33 @@ test("money approvals carry the exact amount and action", async () => {
   assert.equal(a.amount, 3480);
   assert.equal(a.action, `Send 12 invoice emails with PDFs, due on the 15th. Amount: $3,480. Tells Felix "Approved ${ID}".`);
   assert.match(a.action, new RegExp(`Approved ${ID}`));
+});
+
+test("every details_path and handoff in Felix's real blockers files passes the allowlists (read-only)", { skip: !fs.existsSync(path.join(REAL_FELIX, "memory/blockers.md")) }, () => {
+  const bad: string[] = [];
+  for (const rel of ["memory/blockers.md", "swify/memory/blockers.md"]) {
+    const file = path.join(REAL_FELIX, rel);
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    for (const b of parseBlocks(text)) if (b.fields.details_path && !safeRel(b.fields.details_path, DETAILS_PATH)) bad.push(`${rel}: details_path ${b.fields.details_path}`);
+    for (const b of parseBlocks(text, "manual")) if (!safeRel(b.fields.handoff ?? "", HANDOFF_RE)) bad.push(`${rel}: handoff ${b.fields.handoff}`);
+  }
+  assert.deepEqual(bad, [], "widen DETAILS_PATH or HANDOFF_RE in src/server/parse.ts (QA 2026-12-02: a narrowed allowlist hid real Swify details)");
+});
+
+test("Mac: real-shaped Swify details_paths open (swify/outputs, swify/routines, swify/drafts); secrets still refused", async () => {
+  const f = tempFelix();
+  const a = (await loadApprovals()).items.find((x) => x.origin === "swify")!;
+  for (const p of ["swify/outputs/legal/lawyer-fee-comparison.md", "swify/routines/legal-loop.md", "swify/drafts/legal/launch-no-lawyer/launch-without-lawyer.md", "outputs/hr-things/renderer-options.md"]) {
+    fs.mkdirSync(path.dirname(path.join(f, p)), { recursive: true });
+    fs.writeFileSync(path.join(f, p), `# ${p}\n`);
+    assert.equal(await readDetails({ ...a, detailsPath: p }), `# ${p}\n`, p);
+  }
+  for (const p of ["swify/outputs/.env.md", "swify/exports/list.md", "swify/.secrets/key.md", "swify/code/x.md", "swify/outputs/x.txt"]) {
+    fs.mkdirSync(path.dirname(path.join(f, p)), { recursive: true });
+    fs.writeFileSync(path.join(f, p), "secret");
+    assert.equal(await readDetails({ ...a, detailsPath: p }), null, p);
+  }
 });
 
 test("details_path resolves inside FELIX_DIR only (.md, no secrets)", async () => {

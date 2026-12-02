@@ -297,6 +297,36 @@ test("events from every machine are merged; usage takes the newest snapshot", as
   assert.equal((await call("/usage")).json.fiveHour.percent, 77);
 });
 
+test("approval details and handoffs: real-shaped Swify paths open; secrets and escapes refused", async () => {
+  const swifyBlockers = path.join(root, "swify/memory/blockers.md");
+  const felixBlockers = path.join(root, BLOCKERS);
+  const before = [fs.readFileSync(swifyBlockers, "utf8"), fs.readFileSync(felixBlockers, "utf8")];
+  const paths = ["swify/outputs/legal/lawyer-fee-comparison.md", "swify/routines/legal-loop.md", "swify/drafts/legal/launch-no-lawyer/launch-without-lawyer.md", "swify/.secrets/key.md", "swify/outputs/../.secrets/key.md"];
+  const block = (i: number, p: string) => `\n\`\`\`approval\nid: S-20261201-shape-${i}\ntitle: t\nproject: swify\nsummary: s\namount: 0\ncreated: 2026-12-01\nstatus: pending\ndetails_path: ${p}\n\`\`\`\n`;
+  const handoff = "swify/outputs/handoffs/2026-11-30-swify-instagram-api-setup.md";
+  try {
+    for (const p of paths.slice(0, 3)) {
+      fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true });
+      fs.writeFileSync(path.join(root, p), `# ${p}\n`);
+    }
+    fs.mkdirSync(path.dirname(path.join(root, handoff)), { recursive: true });
+    fs.writeFileSync(path.join(root, handoff), "# Sitting 2\n");
+    fs.appendFileSync(swifyBlockers, paths.map((p, i) => block(i, p)).join(""));
+    fs.appendFileSync(felixBlockers, `\n\`\`\`manual\nid: M-20261130-swify-instagram-api\ntitle: t\nhandoff: ${handoff}\ncreated: 2026-11-30\nstatus: waiting\n\`\`\`\n`);
+    fake.reset();
+    for (const [i, p] of paths.entries()) {
+      const r = await call(`/approvals/details?id=S-20261201-shape-${i}`);
+      if (i < 3) assert.equal(r.json.markdown, `# ${p}\n`, p);
+      else assert.equal(r.status, 404, p);
+    }
+    assert.equal((await call("/manual/details?id=M-20261130-swify-instagram-api")).json.markdown, "# Sitting 2\n");
+  } finally {
+    fs.writeFileSync(swifyBlockers, before[0]);
+    fs.writeFileSync(felixBlockers, before[1]);
+    fake.reset();
+  }
+});
+
 test("notes: memory/ and swify/memory/ .md only; secrets and escapes refused", async () => {
   assert.equal((await call("/knowledge/note?path=people/me.md")).json.markdown, "# Franchesca\n");
   for (const p of ["../CLAUDE.md", ".env", "people/../../CLAUDE.md", "swify/.secrets/key.md", "/etc/passwd", "people\\me.md"]) {

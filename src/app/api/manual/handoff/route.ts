@@ -4,7 +4,7 @@ import { HANDOFF_RE } from "@/server/parse";
 
 export const dynamic = "force-dynamic";
 
-/** The handoff file of one manual item (a path under outputs/handoffs/, checked by toManual and again here). */
+/** The handoff file of one manual item (a path under outputs/handoffs/ or swify/outputs/handoffs/, checked by toManual and again here). */
 export async function GET(req: Request) {
   const no = localOnly(req);
   if (no) return no;
