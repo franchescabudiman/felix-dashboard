@@ -34,7 +34,7 @@ steps 2 to 5, so step 0 comes first.
 
 ### Step 0. First deploy (Felix does this after your OK)
 
-Felix runs `bash scripts/deploy-cloud.sh` from the felix cloud environment. It builds the site and creates the free
+Felix runs `bash scripts/deploy-cloud.sh --deploy` from the felix cloud environment. It builds the site and creates the free
 Pages project `felix-agent`. Until step 1 is done, the site answers every visit with "Cloudflare Access is not set
 up for this dashboard", so nothing is exposed in between.
 
@@ -137,7 +137,7 @@ What you see after sending:
 
 ### Step 6. Redeploy and check
 
-After adding variables, Felix runs `bash scripts/deploy-cloud.sh` again (Cloudflare applies new variables only to new
+After adding variables, Felix runs `bash scripts/deploy-cloud.sh --deploy` again (Cloudflare applies new variables only to new
 deploys). Then open `https://felix-agent.pages.dev`, sign in with the emailed code, and check Settings →
 Connected sources: each line says "Healthy" or what is missing.
 

@@ -2,8 +2,13 @@
 # Publishes the cloud dashboard to https://felix-agent.pages.dev (Cloudflare Pages, free plan).
 # Only run when Franchesca has approved the deploy (docs/cloud-deploy.md). Needs the "felix" cloud environment,
 # whose network proxy adds the Cloudflare token (same as felix/scripts/deploy-graph.sh). Never prints secrets.
-# Usage: bash scripts/deploy-cloud.sh [--dry-run]
+# Usage: bash scripts/deploy-cloud.sh --deploy   (publishes)   or   --dry-run   (builds only, uploads nothing)
+# Anything else, including --help or no arguments, prints this usage and exits before doing anything (test/rules.test.ts).
 set -euo pipefail
+case "$*" in
+  --deploy | --dry-run) ;;
+  *) echo "Usage: bash scripts/deploy-cloud.sh --deploy (publishes; only after Franchesca approves) | --dry-run (build only)" >&2; exit 1 ;;
+esac
 cd "$(dirname "$0")/.."
 ACCOUNT=be8a1ebbf5d37b180255d7f3f634534f
 PROJECT=felix-agent
