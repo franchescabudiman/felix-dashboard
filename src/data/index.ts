@@ -8,5 +8,6 @@ export { knowledge } from "./knowledge";
 export { usage } from "./usage";
 export { stats } from "./stats";
 export { conversations } from "./conversations";
+export { businesses } from "./businesses";
 export { useSource } from "./use-source";
 export * from "./types";

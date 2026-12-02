@@ -1,0 +1,195 @@
+"use client";
+import { ChevronRight, Expand, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { businesses, useSource } from "@/data";
+import type { KnowledgeNode } from "@/data";
+import type { LoopFeed, LoopNote } from "@/data/businesses";
+import { Note } from "@/components/knowledge/Note";
+import { useHydrated } from "@/lib/settings";
+
+const Card = ({ title, corner, children }: { title: string; corner?: ReactNode; children: ReactNode }) => (
+  <section className="anim-rise rounded-xl border border-line bg-card p-[18px]">
+    <header className="mb-3.5 flex items-baseline justify-between gap-3 text-[12.5px] text-ink-3 md:text-[12px]">
+      <h3 className="font-normal">{title}</h3>
+      <span>{corner}</span>
+    </header>
+    {children}
+  </section>
+);
+const Quiet = ({ children }: { children: ReactNode }) => <p className="text-[13px] text-ink-3">{children}</p>;
+
+// shortcut: the run times are written here, not read from schedules.json (it lists Felix's own jobs, not these cloud loops); update if a routine moves.
+const RUNS = [{ name: "Marketing", at: "11:23 AM", min: 11 * 60 + 23 }, { name: "Operations", at: "2:17 PM", min: 14 * 60 + 17 }];
+
+/** "today" or "tomorrow" in Los Angeles, since both loops run daily on LA time. */
+function nextDay(runMin: number) {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date());
+  const now = +p.find((x) => x.type === "hour")!.value * 60 + +p.find((x) => x.type === "minute")!.value;
+  return now < runMin ? "today" : "tomorrow";
+}
+
+function NextRuns() {
+  const hydrated = useHydrated(); // the time differs between the build and the browser
+  return (
+    <p className="mt-1 text-[13px] text-ink-3">
+      Next runs, Los Angeles time:{" "}
+      {RUNS.map((r, i) => (
+        <span key={r.name}>
+          {i > 0 && " · "}
+          <span className="text-ink-2">{r.name}</span> <span className="tabular">{r.at}</span>{hydrated && <> {nextDay(r.min)}</>}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+function Flowchart() {
+  const { data: html, error } = useSource(() => businesses.flowchart(), "knowledge");
+  const [open, setOpen] = useState(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    closeRef.current?.focus();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("keydown", key); openRef.current?.focus(); };
+  }, [open]);
+
+  // sandbox="" = no scripts, no same-origin access, no forms or popups: the page is only drawn, never run.
+  const frame = (cls: string) => <iframe title="How Swify work flows" sandbox="" srcDoc={html ?? ""} className={`w-full border-0 bg-transparent ${cls}`} />;
+  return (
+    <>
+      <Card
+        title="How Swify work flows"
+        corner={html && (
+          <button ref={openRef} type="button" onClick={() => setOpen(true)} className="-my-2 flex h-9 items-center gap-1.5 px-1 text-[12.5px] text-accent-text transition-colors hover:text-ink md:h-8 md:text-[12px]">
+            <Expand width={13} height={13} aria-hidden /> Open full size
+          </button>
+        )}
+      >
+        {html ? frame("h-[460px] rounded-lg md:h-[540px]") : error ? <Quiet>{error.message}</Quiet> : html === null ? <Quiet>Flowchart not published yet.</Quiet> : null}
+      </Card>
+      {/* Outside the Card: the Card's slide-in animation would otherwise pin "fixed" to the card instead of the screen. */}
+      {html && open && (
+        <div role="dialog" aria-modal="true" aria-label="How Swify work flows, full size" className="anim-fade fixed inset-0 z-50 flex flex-col bg-bg">
+          <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4 text-[13px]">
+            <span className="text-ink-2">How Swify work flows</span>
+            <button ref={closeRef} type="button" onClick={() => setOpen(false)} className="flex h-9 items-center gap-1.5 px-2 text-ink-2 transition-colors hover:text-ink">
+              <X width={15} height={15} aria-hidden /> Close
+            </button>
+          </div>
+          {frame("min-h-0 flex-1")}
+        </div>
+      )}
+    </>
+  );
+}
+
+const FILTERS = ["All", "Marketing", "Operations", "Needs review"] as const;
+type Filter = (typeof FILTERS)[number];
+
+const fmtDate = (d: string) => (d ? new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—");
+const qaDot = (qa: string) => (/^pass/i.test(qa) ? "bg-st-ok" : /^fail/i.test(qa) ? "bg-st-fail" : "bg-st-done");
+
+function Row({ n, onOpen }: { n: LoopNote; onOpen: () => void }) {
+  return (
+    <li>
+      <button type="button" onClick={onOpen} className="group flex w-full items-start gap-3 border-b border-line px-1 py-3.5 text-left transition-colors hover:bg-hover/60 md:gap-4 md:px-2">
+        <time dateTime={n.date} className="tabular hidden w-[46px] shrink-0 pt-px font-mono text-[12px] text-ink-3 md:block">{fmtDate(n.date)}</time>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-baseline gap-x-2.5">
+            <span className="text-[14px] text-ink">{n.title || "—"}</span>
+            <span className="hidden text-[12px] text-ink-3 md:inline">{n.loop}</span>
+          </span>
+          <span className="tabular mt-0.5 block font-mono text-[11.5px] text-ink-3 md:hidden">{fmtDate(n.date)} · {n.loop}</span>
+          <span className="mt-0.5 block text-[13px] text-ink-2">{n.what || "—"}</span>
+          <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
+            <span>
+              <span className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${qaDot(n.qa)}`} aria-hidden />
+              QA {n.qa || "—"}
+            </span>
+            <span className={n.review === "pending" ? "text-accent-text" : ""}>
+              {n.review === "pending" ? "Review pending" : n.review === "reviewed" ? "Reviewed" : "Review —"}
+            </span>
+          </span>
+          <span className="mt-1 block break-words font-mono text-[11.5px] text-ink-4">{n.where || "—"}</span>
+        </span>
+        <ChevronRight width={15} height={15} aria-hidden className="mt-1 shrink-0 text-ink-4 transition-colors group-hover:text-ink-2" />
+      </button>
+    </li>
+  );
+}
+
+function Results() {
+  const { data, error } = useSource(() => businesses.loops(), "knowledge");
+  const [filter, setFilter] = useState<Filter>("All");
+  const [reading, setReading] = useState<{ path: string; title: string; what: string } | null>(null);
+
+  const open = (path: string, title: string, what = "") => setReading({ path, title, what });
+  // Wikilinks inside a note (e.g. [[marketing-loop]]) open when they match a note or hub in this feed.
+  const link = (feed: LoopFeed, id: string) => {
+    const hit = [...feed.notes, ...feed.hubs].find((x) => x.path.split("/").pop() === `${id}.md`);
+    if (hit) open(hit.path, hit.title, feed.notes.find((x) => x === hit)?.what);
+  };
+
+  if (reading && data) {
+    const node: KnowledgeNode = { id: reading.path, label: reading.title, title: reading.title, kind: "project", category: "Projects & businesses", summary: reading.what, isMe: false, isProject: false, path: reading.path };
+    return (
+      <Card title="Loop results">
+        <div className="min-h-[320px] md:min-h-[420px]">
+          <Note node={node} onBack={() => setReading(null)} onOpenLink={(id) => link(data, id)} />
+        </div>
+      </Card>
+    );
+  }
+
+  const count = (f: Filter) => data?.notes.filter((n) => (f === "Needs review" ? n.review === "pending" : f === "All" || n.loop === f)).length ?? 0;
+  const shown = data?.notes.filter((n) => (filter === "Needs review" ? n.review === "pending" : filter === "All" || n.loop === filter)) ?? [];
+
+  return (
+    <Card
+      title="Loop results"
+      corner={data && data.hubs.map((h, i) => (
+        <span key={h.path}>
+          {i > 0 && " · "}
+          <button type="button" onClick={() => open(h.path, h.title)} className="text-accent-text underline-offset-4 hover:underline">{h.loop} hub</button>
+        </span>
+      ))}
+    >
+      <div className="-mx-[18px] flex gap-2 overflow-x-auto px-[18px] pb-1 md:mx-0 md:px-0" role="group" aria-label="Filter loop results">
+        {FILTERS.map((f) => (
+          <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
+            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors md:h-[26px] md:text-[12px] ${filter === f ? "border-line-strong bg-hover text-ink" : "border-line text-ink-2 hover:border-line-strong hover:text-ink"}`}>
+            {f}
+            {data && <span className="tabular text-ink-3">{count(f)}</span>}
+          </button>
+        ))}
+      </div>
+      {shown.length ? (
+        <ul className="mt-2">{shown.map((n) => <Row key={n.path} n={n} onOpen={() => open(n.path, n.title, n.what)} />)}</ul>
+      ) : data ? (
+        <div className="pt-4"><Quiet>{filter === "Needs review" ? "Nothing waiting for your review." : filter === "All" ? "Nothing shipped yet." : `The ${filter.toLowerCase()} loop has not shipped anything yet.`}</Quiet></div>
+      ) : error ? (
+        <div className="pt-4"><Quiet>{error.message}</Quiet></div>
+      ) : null}
+    </Card>
+  );
+}
+
+/** One section per business. Only Swify exists; add another business as another section here when there is one. */
+export function BusinessesPage() {
+  return (
+    <div className="mx-auto flex w-full max-w-[1060px] flex-col px-[18px] pb-10 pt-4 md:px-10">
+      <h1 className="text-[22px] font-semibold tracking-tight">Businesses</h1>
+      <section aria-labelledby="swify" className="mt-6">
+        <h2 id="swify" className="text-[16px] font-medium">Swify</h2>
+        <NextRuns />
+        <div className="mt-4 flex flex-col gap-3.5">
+          <Flowchart />
+          <Results />
+        </div>
+      </section>
+    </div>
+  );
+}

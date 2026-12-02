@@ -1,5 +1,5 @@
-import { EmptyState } from "@/components/Placeholder";
+import { BusinessesPage } from "@/components/businesses/BusinessesPage";
 
 export default function Businesses() {
-  return <EmptyState title="Businesses" line="Coming soon." />;
+  return <BusinessesPage />;
 }
