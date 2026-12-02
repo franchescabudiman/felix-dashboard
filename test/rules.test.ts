@@ -28,3 +28,40 @@ test("rule: a deploy script does nothing unless its arguments are exactly --depl
   }
   assert.deepEqual(bad, []);
 });
+
+/** Files under src/ that read files directly, and how many such calls each may have (fixed paths only). */
+const DIRECT_READS: Record<string, number> = {
+  "src/server/felix-dir.ts": 2, // felixFile/readFelix and readDash: the owners
+  "src/server/approvals.ts": 2, // the two fixed blockers.md paths
+  "src/server/events.ts": 1, // .dashboard/events.jsonl
+  "src/server/kg.ts": 2, // graph.json, and a note after felixFile
+  "src/server/launchd.ts": 2, // ~/Library/LaunchAgents
+  "src/server/loops.ts": 2, // a loop folder, and a note's bytes for the review write, both after felixFile
+  "src/server/manual.ts": 1, // memory/blockers.md
+  "src/server/schedules.ts": 2, // schedules.json
+};
+
+/** Files under src/ that write files, and how many write calls each may have. */
+const DIRECT_WRITES: Record<string, number> = {
+  "src/server/felix-dir.ts": 5, // writeAtomic itself and writeDash
+  "src/server/approvals.ts": 1, // blockers.md status line, after felixFile
+  "src/server/loops.ts": 1, // a loop note's review line, after felixFile
+  "src/server/events.ts": 1, // .dashboard/events.jsonl
+  "src/server/launchd.ts": 2, // ~/Library/LaunchAgents
+  "src/server/schedules.ts": 2, // schedules.json
+};
+
+test("rule: files in Felix's folder are opened through felixFile()/readFelix() (allowlist, no symlinks)", () => {
+  const walk = (dir: string): string[] => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })
+    .flatMap((d) => (d.isDirectory() ? walk(`${dir}/${d.name}`) : /\.tsx?$/.test(d.name) && !d.name.endsWith(".test.ts") ? [`${dir}/${d.name}`] : []));
+  const bad: string[] = [];
+  for (const rel of walk("src")) {
+    const n = (read(rel).match(/\b(fs|fsSync)\.(readFile|readdir|open|createReadStream|readFileSync|readdirSync|openSync)\(/g) ?? []).length;
+    const allowed = DIRECT_READS[rel] ?? 0;
+    if (n > allowed) bad.push(`${rel}: ${n} direct file reads, ${allowed} allowed. Open Felix's files with readFelix(rel, allow) or felixFile(rel, allow) from src/server/felix-dir.ts: they apply the shared path allowlist (safeRel in src/server/parse.ts) and never follow a symlink. (Businesses QA, 2026-12-02: a symlinked loop note exposed a secret file.)`);
+    const w = (read(rel).match(/\b(fs|fsSync)\.(writeFile|appendFile|rename|rm|unlink|copyFile|writeFileSync|appendFileSync|renameSync|rmSync|unlinkSync)\(|\bwriteAtomic\(/g) ?? []).length;
+    const wAllowed = DIRECT_WRITES[rel] ?? 0;
+    if (w > wAllowed) bad.push(`${rel}: ${w} file writes, ${wAllowed} allowed. Write into Felix's folder only to a path from felixFile(rel, allow) (src/server/felix-dir.ts), with writeAtomic(), as reviewNote in src/server/loops.ts does.`);
+  }
+  assert.deepEqual(bad, []);
+});

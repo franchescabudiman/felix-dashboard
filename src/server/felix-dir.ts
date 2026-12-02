@@ -1,9 +1,9 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { httpError } from "./parse.ts";
+import { httpError, safeRel } from "./parse.ts";
 
-export { denied, httpError } from "./parse.ts";
+export { httpError } from "./parse.ts";
 
 /** Where Felix lives. The dashboard never copies Felix data; it only writes approval status, schedules.json and its own .dashboard/ folder. */
 export const felixDir = () => {
@@ -36,12 +36,24 @@ export function writeGuard(req: Request): Response | null {
   return ok ? null : Response.json({ error: "Refused: this action only works from the dashboard itself." }, { status: 403 });
 }
 
-/** Absolute real path of `rel` if it exists and stays inside Felix's folder (symlinks resolved), else null. */
-export async function realInside(rel: string, root = felixDir()): Promise<string | null> {
-  const realRoot = await fs.realpath(root).catch(() => "");
-  if (!realRoot) return null;
-  const abs = await fs.realpath(path.resolve(realRoot, rel)).catch(() => "");
-  return abs && abs.startsWith(realRoot + path.sep) ? abs : null;
+/**
+ * The one way the Mac server finds a file or folder in Felix's folder from a path that came from data or a request.
+ * Absolute path of `rel` if it passes safeRel(rel, allow) (src/server/parse.ts, the same check the cloud uses), exists,
+ * and has no symlink anywhere below Felix's folder (its real path is exactly the path asked for), else null. A symlinked
+ * FELIX_DIR itself is fine. test/rules.test.ts fails when a new file reads Felix's folder without this.
+ */
+export async function felixFile(rel: string, allow: { test(rel: string): boolean }): Promise<string | null> {
+  if (!safeRel(rel, allow)) return null;
+  const root = await fs.realpath(felixDir()).catch(() => "");
+  if (!root) return null;
+  const abs = path.resolve(root, rel);
+  return (await fs.realpath(abs).catch(() => "")) === abs ? abs : null;
+}
+
+/** Text of a file found by felixFile, or null when it is not allowed or missing. */
+export async function readFelix(rel: string, allow: { test(rel: string): boolean }): Promise<string | null> {
+  const abs = await felixFile(rel, allow);
+  return abs ? fs.readFile(abs, "utf8") : null;
 }
 
 /** Writes a file atomically (temp file in the same folder, then rename), keeping the old file's permissions. */

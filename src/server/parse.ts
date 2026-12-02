@@ -16,6 +16,19 @@ export const httpError = (status: number, message: string) => Object.assign(new 
  */
 export const denied = (rel: string) => rel.split(/[\\/]/).some((seg) => /^\.env(\..*)?$/.test(seg) || seg === ".secrets" || seg === "exports");
 
+/**
+ * The path check every reader shares (Mac: felixFile/readFelix in src/server/felix-dir.ts; cloud: src/cloud/worker.ts).
+ * `rel` must be a plain relative path with "/" only (no "", "." or ".." parts), not denied, and pass `allow`.
+ * shortcut: GitHub serves a symlink's target, so cloud reads trust that the repo never commits secrets (.env and
+ * swify/.secrets are gitignored); check each file's type through the contents API if secrets ever live in the repo.
+ */
+export const safeRel = (rel: string, allow: { test(rel: string): boolean }) =>
+  !!rel && !rel.includes("\\") && !rel.startsWith("/") && !rel.split("/").some((s) => s === ".." || s === "." || s === "") && !denied(rel) && allow.test(rel);
+/** The note view: .md files under memory/ or swify/memory/. */
+export const NOTE_PATH = /^(swify\/)?memory\/.+\.md$/;
+/** An approval's details_path: .md files under memory/, swify/memory/ or outputs/. */
+export const DETAILS_PATH = /^((swify\/)?memory|outputs)\/.+\.md$/;
+
 // ---- Approval blocks (memory/blockers.md, swify/memory/blockers.md) ----
 /** Blocker files holding ```approval blocks (format: felix/CLAUDE.md, Escalation). Felix's file may be edited here; Swify's never is. */
 export const BLOCKER_FILES = { felix: "memory/blockers.md", swify: "swify/memory/blockers.md" } as const;

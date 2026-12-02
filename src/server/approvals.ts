@@ -1,9 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Approval } from "../data/types.ts";
-import { denied, felixDir, httpError, readDash, realInside, writeAtomic, writeDash } from "./felix-dir.ts";
+import { felixDir, felixFile, httpError, readDash, readFelix, writeAtomic, writeDash } from "./felix-dir.ts";
 
-import { BLOCKER_FILES, ID_RE, checkChoice, decisionText, parseBlocks, setStatus, toApproval, type Decision, type Origin, type RealApproval } from "./parse.ts";
+import { BLOCKER_FILES, DETAILS_PATH, ID_RE, checkChoice, decisionText, parseBlocks, setStatus, toApproval, type Decision, type Origin, type RealApproval } from "./parse.ts";
 
 export { BLOCKER_FILES, ID_RE, parseBlocks, setStatus, toApproval, type Block, type Decision, type Origin, type RealApproval } from "./parse.ts";
 
@@ -120,7 +120,7 @@ export async function decide(
   try {
     await mark(a, decision, "sending", undefined, picked);
     if (rewrite) {
-      const file = await realInside(BLOCKER_FILES.felix);
+      const file = await felixFile(BLOCKER_FILES.felix, /^memory\/blockers\.md$/);
       if (!file) throw httpError(404, "Felix's blockers file is missing.");
       // latin1 maps every byte to one char and back, so untouched bytes are written back exactly.
       const raw = await fs.readFile(file, "latin1");
@@ -146,11 +146,5 @@ export async function decide(
   return { approval: a, settled, told };
 }
 
-/** Markdown of an approval's details_path: must be a .md file inside Felix's folder, never a secrets folder. */
-export async function readDetails(a: Approval): Promise<string | null> {
-  if (!a.detailsPath) return null;
-  const abs = await realInside(a.detailsPath);
-  const rel = abs ? path.relative(await fs.realpath(felixDir()), abs) : "";
-  if (!abs || !abs.endsWith(".md") || denied(rel)) return null;
-  return fs.readFile(abs, "utf8");
-}
+/** Markdown of an approval's details_path: a .md file under memory/, swify/memory/ or outputs/ (DETAILS_PATH), never through a symlink. */
+export const readDetails = (a: Approval): Promise<string | null> => readFelix(a.detailsPath ?? "", DETAILS_PATH);

@@ -1,7 +1,7 @@
 import { validateEntry, type ScheduleEntry } from "../data/schedule-spec.ts";
 import type { Approval, Conversation } from "../data/types.ts";
 import {
-  BLOCKER_FILES, HANDOFF_RE, ID_RE, checkChoice, decisionText, denied, derive, fromSnapshot, httpError, parseBlocks, parseLines, setStatus, toApproval, toGraph,
+  BLOCKER_FILES, DETAILS_PATH, HANDOFF_RE, NOTE_PATH, ID_RE, checkChoice, decisionText, derive, fromSnapshot, httpError, parseBlocks, parseLines, safeRel, setStatus, toApproval, toGraph,
   toManual, toSchedule, upcoming, type Block, type Decision, type Origin, type Raw, type Snapshot,
 } from "../server/parse.ts";
 import { FLOWCHART, buildFeed, darkHtml, isLoopNotePath, setReview } from "../server/loop-notes.ts";
@@ -79,13 +79,6 @@ async function readWrite(req: Request): Promise<Record<string, unknown>> {
   throw httpError(400, "The request was not valid JSON.");
 }
 
-/** A repo path the read view may open: .md, no "..", not a denied folder, under one of `roots`. */
-function safePath(rel: string, roots: RegExp): string | null {
-  if (!rel || rel.includes("\\") || rel.startsWith("/") || rel.split("/").some((s) => s === ".." || s === "." || s === "")) return null;
-  return rel.endsWith(".md") && !denied(rel) && roots.test(rel) ? rel : null;
-}
-const NOTE_ROOTS = /^(swify\/)?memory\//;
-const DETAIL_ROOTS = /^((swify\/)?memory|outputs)\//;
 
 // ---------- Approvals ----------
 
@@ -492,7 +485,7 @@ const loopFeed = (gh: GitHub) => buildFeed((dir) => gh.list(dir), (path) => gh.t
  */
 async function reviewNote(gh: GitHub, body: Record<string, unknown>) {
   const { path, action } = body;
-  if (!isLoopNotePath(path)) throw httpError(400, "That is not a Swify loop note, so nothing was changed.");
+  if (typeof path !== "string" || !safeRel(path, { test: isLoopNotePath })) throw httpError(400, "That is not a Swify loop note, so nothing was changed.");
   if (action !== "reviewed" && action !== "pending") throw httpError(400, "Action must be reviewed or pending.");
   for (let retried = false; ; retried = true) {
     const f = await gh.file(path);
@@ -523,8 +516,7 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       case "POST /approvals/decide": return json(await decide(gh, body));
       case "GET /approvals/details": {
         const a = (await approvalItems(gh)).items.find((x) => x.id === q("id"));
-        const path = a?.detailsPath && safePath(a.detailsPath, DETAIL_ROOTS);
-        const md = path ? await gh.text(path) : null;
+        const md = a?.detailsPath && safeRel(a.detailsPath, DETAILS_PATH) ? await gh.text(a.detailsPath) : null;
         if (md === null) throw httpError(404, "No details file for that approval.");
         return json({ markdown: md });
       }
@@ -534,7 +526,7 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       }
       case "GET /manual/details": {
         const m = toManual((await gh.text(BLOCKER_FILES.felix)) ?? "").items.find((x) => x.id === q("id"));
-        const md = m && HANDOFF_RE.test(m.handoff) ? await gh.text(m.handoff) : null;
+        const md = m && safeRel(m.handoff, HANDOFF_RE) ? await gh.text(m.handoff) : null;
         if (md === null) throw httpError(404, "The handoff file for that item is missing.");
         return json({ markdown: md });
       }
@@ -545,8 +537,8 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       }
       case "GET /knowledge/note": {
         const rel = q("path");
-        const path = safePath(rel.startsWith("swify/memory/") ? rel : `memory/${rel}`, NOTE_ROOTS);
-        const md = path ? await gh.text(path) : null;
+        const path = rel.startsWith("swify/memory/") ? rel : `memory/${rel}`;
+        const md = safeRel(path, NOTE_PATH) ? await gh.text(path) : null;
         if (md === null) throw httpError(404, "Note not found.");
         return json({ markdown: md });
       }

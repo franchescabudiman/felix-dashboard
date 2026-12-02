@@ -1,17 +1,13 @@
 import fs from "node:fs/promises";
-import path from "node:path";
-import { FLOWCHART, buildFeed, darkHtml, isLoopNotePath, setReview, type LoopFeed } from "./loop-notes.ts";
-import { felixDir, httpError, realInside, writeAtomic } from "./felix-dir.ts";
+import { FLOWCHART, LOOP_DIRS, LOOP_HUBS, buildFeed, darkHtml, isLoopNotePath, setReview, type LoopFeed } from "./loop-notes.ts";
+import { felixFile, httpError, readFelix, writeAtomic } from "./felix-dir.ts";
 
-/** Real path of `rel` in Felix's folder only if no symlink is on the way (its real path is exactly the path asked for). */
-const plain = async (rel: string) => {
-  const abs = await realInside(rel);
-  return abs && path.relative(await fs.realpath(felixDir()), abs) === path.normalize(rel) ? abs : null;
-};
-const read = async (rel: string) => {
-  const abs = await plain(rel);
-  return abs ? fs.readFile(abs, "utf8").catch(() => null) : null;
-};
+/** The only paths Mac mode opens for this page: the loop folders, note files directly inside them, the hubs and the flowchart. */
+const LOOP_PATH = { test: (p: string) => p === FLOWCHART || Object.values(LOOP_HUBS).includes(p) || Object.values(LOOP_DIRS).includes(p) || isLoopNotePath(p) };
+/** The only files Mac mode writes: a note directly inside a loop folder (never a hub, the flowchart or a folder). */
+const LOOP_NOTE = { test: isLoopNotePath };
+/** No symlink is ever followed (felixFile); a folder or unreadable file reads as missing. */
+const read = (rel: string) => readFelix(rel, LOOP_PATH).catch(() => null);
 
 let writing: Promise<unknown> = Promise.resolve();
 /**
@@ -22,7 +18,7 @@ export async function reviewNote(rel: unknown, action: unknown) {
   if (!isLoopNotePath(rel)) throw httpError(400, "That is not a Swify loop note, so nothing was changed.");
   if (action !== "reviewed" && action !== "pending") throw httpError(400, "Action must be reviewed or pending.");
   const p = writing.then(async () => {
-    const abs = await plain(rel);
+    const abs = await felixFile(rel, LOOP_NOTE); // no symlink anywhere on the way
     if (!abs) throw httpError(404, "Note not found.");
     // latin1 maps every byte to one char and back, so untouched bytes are written back exactly.
     const text = setReview(await fs.readFile(abs, "latin1"), action);
@@ -42,7 +38,7 @@ export async function flowchart() {
 /** Mac mode: loop notes and hub notes from Felix's folder. Only the loop folders and the two hub notes are read. */
 export async function loopFeed(): Promise<LoopFeed> {
   return buildFeed(async (dir) => {
-    const abs = await realInside(dir);
+    const abs = await felixFile(dir, LOOP_PATH);
     return abs ? fs.readdir(abs).catch(() => []) : [];
   }, read);
 }
