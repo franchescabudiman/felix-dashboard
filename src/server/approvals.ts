@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Approval } from "../data/types.ts";
-import { felixDir, felixFile, httpError, readDash, readFelix, writeAtomic, writeDash } from "./felix-dir.ts";
+import { felixDir, felixFile, httpError, readFelix, writeAtomic } from "./felix-dir.ts";
+import { sentLog, type SentRecord as Rec } from "./sent-log.ts";
 
 import { BLOCKER_FILES, DETAILS_PATH, ID_RE, checkChoice, decisionText, parseBlocks, setStatus, toApproval, type Decision, type Origin, type RealApproval } from "./parse.ts";
 
@@ -37,24 +38,11 @@ export async function findApproval(id: string): Promise<RealApproval> {
   return hits[0];
 }
 
-/**
- * What the dashboard told Felix, per approval id. Swify's file never changes here, so this is its only record.
- * "sending": Felix is working on it (pid = this server); "sent": the run ended with no error; "unsent": it failed.
- */
-const SENT = "sent-approvals.json";
-export interface SentRecord { decision: Decision; choice?: string; created: string; state: "sending" | "sent" | "unsent"; at: string; pid: number; error?: string }
+/** What the dashboard told Felix, per approval id (src/server/sent-log.ts). Swify's file never changes here, so this is its only record. */
+const log = sentLog<{ decision: Decision; choice?: string }>("sent-approvals.json");
+export type SentRecord = Rec<{ decision: Decision; choice?: string }>;
 type Sent = Record<string, SentRecord>;
-
-export async function readSent(): Promise<Sent> {
-  let v: unknown;
-  try {
-    v = await readDash<unknown>(SENT, {});
-  } catch (e) {
-    if (!(e instanceof SyntaxError)) throw e;
-  }
-  if (v && typeof v === "object" && !Array.isArray(v)) return v as Sent;
-  throw httpError(500, `The file .dashboard/${SENT} in Felix's folder is damaged (it is not valid JSON), so nothing was changed. Fix that file, then try again.`);
-}
+export const readSent = log.read;
 
 /** The record for this round of the approval: same created date and, in Felix's file, the status still matches. A reopened item gets none. */
 function recordFor(sent: Sent, a: RealApproval): SentRecord | undefined {
@@ -79,16 +67,8 @@ export async function visibleApprovals() {
   });
 }
 
-let writing: Promise<unknown> = Promise.resolve();
-/** Saves one record. Writes run one at a time so two updates never drop each other. */
-function mark(a: RealApproval, decision: Decision, state: SentRecord["state"], error?: string, choice?: string) {
-  const p = writing.then(async () => {
-    const r: SentRecord = { decision, ...(choice ? { choice } : {}), created: a.created, state, at: new Date().toISOString(), pid: process.pid, ...(error ? { error } : {}) };
-    await writeDash(SENT, { ...(await readSent()), [a.id]: r });
-  });
-  writing = p.catch(() => {});
-  return p;
-}
+/** The fields this approval's record keeps besides its state. */
+const item = (a: RealApproval, decision: Decision, choice?: string) => ({ decision, ...(choice ? { choice } : {}), created: a.created });
 
 /**
  * Approve or reject. Felix's file: rewrite that block's status in place (atomic), then tell Felix.
@@ -118,7 +98,7 @@ export async function decide(
   const runner = await claim();
   const told = decisionText(id, decision, a.origin, picked);
   try {
-    await mark(a, decision, "sending", undefined, picked);
+    await log.mark(a.id, item(a, decision, picked), "sending");
     if (rewrite) {
       const file = await felixFile(BLOCKER_FILES.felix, /^memory\/blockers\.md$/);
       if (!file) throw httpError(404, "Felix's blockers file is missing.");
@@ -135,14 +115,11 @@ export async function decide(
     ({ ended } = await runner.send(told));
   } catch (e) {
     const msg = failed(a, "Felix was not told.", (e as Error).message);
-    const saved = await mark(a, decision, "unsent", msg, picked).then(() => true, () => false);
+    const saved = await log.mark(a.id, item(a, decision, picked), "unsent", msg).then(() => true, () => false);
     throw Object.assign(httpError(502, msg), saved ? { resend: true } : {});
   }
   // "sent" only once the run is over with no error; a late failure brings the item back as unsent.
-  const settled = ended.then(async (err) => {
-    await mark(a, decision, err ? "unsent" : "sent", err && failed(a, "Felix did not finish.", err), picked);
-    return !err;
-  }).catch(() => false);
+  const settled = log.settle(a.id, item(a, decision, picked), ended, (err) => failed(a, "Felix did not finish.", err));
   return { approval: a, settled, told };
 }
 

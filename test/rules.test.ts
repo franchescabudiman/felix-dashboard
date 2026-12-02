@@ -51,9 +51,11 @@ const DIRECT_WRITES: Record<string, number> = {
   "src/server/schedules.ts": 2, // schedules.json
 };
 
+/** Source files under `dir` (.ts/.tsx, tests excluded), as repo paths. */
+const walk = (dir: string): string[] => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })
+  .flatMap((d) => (d.isDirectory() ? walk(`${dir}/${d.name}`) : /\.tsx?$/.test(d.name) && !d.name.endsWith(".test.ts") ? [`${dir}/${d.name}`] : []));
+
 test("rule: files in Felix's folder are opened through felixFile()/readFelix() (allowlist, no symlinks)", () => {
-  const walk = (dir: string): string[] => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })
-    .flatMap((d) => (d.isDirectory() ? walk(`${dir}/${d.name}`) : /\.tsx?$/.test(d.name) && !d.name.endsWith(".test.ts") ? [`${dir}/${d.name}`] : []));
   const bad: string[] = [];
   for (const rel of walk("src")) {
     const n = (read(rel).match(/\b(fs|fsSync)\.(readFile|readdir|open|createReadStream|readFileSync|readdirSync|openSync)\(/g) ?? []).length;
@@ -63,5 +65,11 @@ test("rule: files in Felix's folder are opened through felixFile()/readFelix() (
     const wAllowed = DIRECT_WRITES[rel] ?? 0;
     if (w > wAllowed) bad.push(`${rel}: ${w} file writes, ${wAllowed} allowed. Write into Felix's folder only to a path from felixFile(rel, allow) (src/server/felix-dir.ts), with writeAtomic(), as reviewNote in src/server/loops.ts does.`);
   }
+  assert.deepEqual(bad, []);
+});
+
+test("rule: \"sent\" records are written only by sentLog() in src/server/sent-log.ts", () => {
+  const bad = walk("src").filter((rel) => rel !== "src/server/sent-log.ts" && /writeDash\(\s*(["'`]sent-|SENT\b)/.test(read(rel)))
+    .map((rel) => `${rel}: writes a .dashboard/sent-*.json record itself. Use sentLog(file) from src/server/sent-log.ts: mark() for "sending"/"unsent", settle(ended) for "sent", which waits for Felix's run to end. (QA failed twice on 2026-11-26 for "Sent" before Felix had it.)`);
   assert.deepEqual(bad, []);
 });

@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { felixDir, httpError, readDash, writeDash } from "./felix-dir.ts";
+import { felixDir, httpError } from "./felix-dir.ts";
+import { sentLog, type SentRecord } from "./sent-log.ts";
 import { BLOCKER_FILES, ID_RE, toManual, type ManualItem } from "./parse.ts";
 
 /**
@@ -10,8 +11,7 @@ import { BLOCKER_FILES, ID_RE, toManual, type ManualItem } from "./parse.ts";
  * .dashboard/sent-manual.json with the same sending / sent / unsent rules as approvals.
  * New items come from cloud Felix through GitHub, so the list first pulls Felix's folder (see pullFelix).
  */
-const SENT = "sent-manual.json";
-interface SentRecord { created: string; state: "sending" | "sent" | "unsent"; at: string; pid: number; error?: string }
+const log = sentLog<object>("sent-manual.json");
 export type MacManual = ManualItem & { sending?: boolean; sent?: boolean; unsent?: string };
 
 /**
@@ -39,14 +39,8 @@ export async function loadManual() {
   return toManual(text);
 }
 
-async function readSent(): Promise<Record<string, SentRecord>> {
-  const v = await readDash<unknown>(SENT, {}).catch(() => null);
-  if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, SentRecord>;
-  throw httpError(500, `The file .dashboard/${SENT} in Felix's folder is damaged, so nothing was sent. Fix or remove that file, then try again.`);
-}
-
 /** The record for this round of the item (same created date); a "sending" left by a stopped server counts as unsent. */
-function recordFor(sent: Record<string, SentRecord>, m: ManualItem): SentRecord | undefined {
+function recordFor(sent: Record<string, SentRecord<object>>, m: ManualItem): SentRecord<object> | undefined {
   const r = sent[m.id];
   if (!r || r.created !== m.created) return undefined;
   return r.state === "sending" && r.pid !== process.pid ? { ...r, state: "unsent", error: "The dashboard stopped while Felix was working on it." } : r;
@@ -55,19 +49,12 @@ function recordFor(sent: Record<string, SentRecord>, m: ManualItem): SentRecord 
 /** Every item that is not done, with what this Mac told Felix about it, after pulling new work from GitHub. */
 export async function visibleManual(force = false): Promise<{ items: MacManual[]; checked: { at: string; error?: string } }> {
   const pull = await pullFelix(force);
-  const [{ items }, sent] = await Promise.all([loadManual(), readSent()]);
+  const [{ items }, sent] = await Promise.all([loadManual(), log.read()]);
   const checked = { at: new Date(pull.at).toISOString(), ...(pull.error ? { error: pull.error } : {}) };
   return { checked, items: items.filter((m) => m.status !== "done").map((m) => {
     const r = recordFor(sent, m);
     return { ...m, ...(r?.state === "sending" ? { sending: true } : r?.state === "sent" ? { sent: true } : r?.state === "unsent" ? { unsent: r.error ?? "Felix was not told." } : {}) };
   }) };
-}
-
-let writing: Promise<unknown> = Promise.resolve();
-function mark(m: ManualItem, state: SentRecord["state"], error?: string) {
-  const p = writing.then(async () => writeDash(SENT, { ...(await readSent()), [m.id]: { created: m.created, state, at: new Date().toISOString(), pid: process.pid, ...(error ? { error } : {}) } }));
-  writing = p.catch(() => {});
-  return p;
 }
 
 /** The only text sent to Felix: the id and the handoff path, both validated by toManual. */
@@ -85,12 +72,12 @@ export async function runManual(id: string, claim: () => Promise<{ send(message:
   if (hits.length > 1) throw httpError(409, `The id ${id} appears more than once, so nothing was sent.`);
   const m = hits[0];
   if (m.status !== "waiting") throw httpError(409, `${id} is already ${m.status}.`);
-  const r = recordFor(await readSent(), m);
+  const r = recordFor(await log.read(), m);
   if (r?.state === "sending" || r?.state === "sent") throw httpError(409, `${id} was already handed to Felix on this Mac.`);
   if (resend !== (r?.state === "unsent")) throw httpError(409, resend ? `There is no failed send of ${id} to repeat.` : `${id} failed to send before. Use Tell Felix again.`);
   const runner = await claim();
   try {
-    await mark(m, "sending");
+    await log.mark(m.id, { created: m.created }, "sending");
   } catch (e) {
     runner.release();
     throw e;
@@ -100,12 +87,9 @@ export async function runManual(id: string, claim: () => Promise<{ send(message:
     ({ ended } = await runner.send(manualMessage(m)));
   } catch (e) {
     const msg = `Felix was not told. ${(e as Error).message}`;
-    const saved = await mark(m, "unsent", msg).then(() => true, () => false);
+    const saved = await log.mark(m.id, { created: m.created }, "unsent", msg).then(() => true, () => false);
     throw Object.assign(httpError(502, msg), saved ? { resend: true } : {});
   }
-  const settled = ended.then(async (err) => {
-    await mark(m, err ? "unsent" : "sent", err && `Felix did not finish. ${err}`);
-    return !err;
-  }).catch(() => false);
+  const settled = log.settle(m.id, { created: m.created }, ended, (err) => `Felix did not finish. ${err}`);
   return { item: m, settled };
 }

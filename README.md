@@ -73,7 +73,7 @@ The page reads `${FELIX_DIR}/outputs/knowledge-graph/graph.json`, written by `py
 - `src/cloud/` the cloud worker: `entry.ts` (Access check, static site, routes), `worker.ts` (the /api/cloud API), `github.ts`, `access.ts`. Built by `scripts/build-cloud.mjs`, deployed by `scripts/deploy-cloud.sh` (only after Franchesca approves).
 - `src/server/parse.ts` the pure parsers both servers share (approval and manual blocks, iCal, graph, usage, event log).
 - `src/server/manual.ts` manual work on the Mac ("Run on this Mac").
-- `src/server/` the local Felix server: `approvals.ts` (blocker blocks, status rewrite), `runner.ts` (Claude Code runs and conversations), `events.ts` (event log), `schedules.ts` and `launchd.ts`, `ical.ts`, `usage.ts`, `watch.ts` (file watchers), `felix-dir.ts` (paths and request checks).
+- `src/server/` the local Felix server: `approvals.ts` (blocker blocks, status rewrite), `runner.ts` (Claude Code runs and conversations), `events.ts` (event log), `schedules.ts` and `launchd.ts`, `ical.ts`, `usage.ts`, `watch.ts` (file watchers), `felix-dir.ts` (paths and request checks; `felixFile`/`readFelix` are the only way to open a path that came from data or a request), `sent-log.ts` (the one owner of the "sending / sent / unsent" records).
 - `src/app/api/` the routes the page calls. Every route refuses anything that is not from this computer; every write also needs a same-origin JSON POST.
 - `src/data/` one module per panel, each with a `mock`, a `real` (this Mac) and a `cloud` source behind one interface.
 - `scripts/schedules-launchd.mjs` (`npm run schedules`) rebuilds the launchd jobs from `schedules.json`; on anything but macOS, or with `-- --dry-run`, it only prints them.
