@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 import { after, before, test } from "node:test";
 import { clearCache } from "../src/cloud/github.ts";
 import { handleApi } from "../src/cloud/worker.ts";
 import { darkHtml, financeRuns, legalRuns, nextRun, parseLoopNote, pickNewest, shippedIds, sortFeed } from "../src/server/loop-notes.ts";
 import { loopFeed, flowchart } from "../src/server/loops.ts";
+import { getJson } from "../src/data/get-json.ts";
 // @ts-expect-error plain JS test stub
 import { startFakeCloud } from "./fixtures/fake-cloud.mjs";
 
@@ -227,4 +229,24 @@ test("Finance schedule: daily 6:07 AM through 17 Dec, then Mondays and the 1st",
   assert.deepEqual(at("2027-01-01T20:00:00Z"), { when: rare, next: "6:07 AM Mon 4 Jan" }); // the 1st itself, run passed
   assert.deepEqual(at("2027-01-01T13:00:00Z"), { when: rare, next: "6:07 AM" }); // the 1st, 5:00 AM LA
   assert.deepEqual(at("2027-01-31T20:00:00Z"), { when: rare, next: "6:07 AM tomorrow" }); // 31 Jan noon LA: 1 Feb is a Monday and the 1st
+});
+
+test("loop feed fetch: a server that hangs (before or during the answer) becomes an error; normal answers and errors pass through", async () => {
+  // /silent never answers; /stall sends the headers and half the body, then stops; /ok and /bad answer at once.
+  const server = http.createServer((req, res) => {
+    if (req.url === "/stall") { res.writeHead(200, { "content-type": "application/json" }); res.write('{"notes":'); return; }
+    if (req.url === "/ok") return res.end(JSON.stringify({ notes: [], hubs: [], total: 0 }));
+    if (req.url === "/bad") { res.writeHead(502, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "GitHub answered 500." })); }
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    await assert.rejects(getJson(`${base}/silent`, 300), /took too long/);
+    await assert.rejects(getJson(`${base}/stall`, 300), /took too long/);
+    assert.deepEqual(await getJson(`${base}/ok`, 300), { notes: [], hubs: [], total: 0 });
+    await assert.rejects(getJson(`${base}/bad`, 300), /GitHub answered 500\./);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

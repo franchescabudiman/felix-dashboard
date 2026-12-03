@@ -34,11 +34,14 @@ const mock: BusinessesSource = {
   },
 };
 
+/** How long the page waits for the loop feed before it shows an error with Try again. */
+export const FEED_TIMEOUT_MS = 30_000;
+
 const real: BusinessesSource = {
   async flowchart() {
     return (await getJson<{ html: string | null }>("/api/businesses/flowchart")).html;
   },
-  loops: () => getJson<LoopFeed>("/api/businesses/loops"),
+  loops: () => getJson<LoopFeed>("/api/businesses/loops", FEED_TIMEOUT_MS),
   async review(path, action) {
     await postJson("/api/businesses/review", { path, action });
     emit("knowledge");
@@ -49,7 +52,8 @@ const cloud: BusinessesSource = {
   async flowchart() {
     return (await getJson<{ html: string | null }>("/api/cloud/businesses/flowchart")).html;
   },
-  loops: () => getJson<LoopFeed>("/api/cloud/businesses/loops"),
+  // A cold feed is about 30 GitHub reads; past this the card says so and offers Try again instead of staying blank.
+  loops: () => getJson<LoopFeed>("/api/cloud/businesses/loops", FEED_TIMEOUT_MS),
   async review(path, action) {
     await postJson("/api/cloud/businesses/review", { path, action });
     emit("knowledge");

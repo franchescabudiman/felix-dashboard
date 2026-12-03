@@ -18,14 +18,7 @@ export function makeSource<T extends object>(panel: Panel, impl: { mock: T; real
 export { emit };
 export type { Topic };
 
-/** GET from the local Felix server. Throws the server's plain-English error. */
-export async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: "no-store" }).catch(() => null);
-  if (!res) throw new Error("Could not reach the Felix server.");
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? "The Felix server did not answer.");
-  return body as T;
-}
+export { getJson } from "./get-json"; // its own file, with no imports, so a node test can load it
 
 /** POST JSON to the local Felix server (write routes check the origin and JSON type). Errors carry the server's extra fields (e.g. `resend`). */
 export async function postJson<T>(url: string, data: unknown): Promise<T> {

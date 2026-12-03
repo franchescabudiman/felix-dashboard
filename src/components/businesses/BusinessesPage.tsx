@@ -158,7 +158,8 @@ function Notice({ notice, slot, onUndo }: { notice: { text: string; undo?: LoopN
 }
 
 function Results() {
-  const { data, error } = useSource(() => businesses.loops(), "knowledge");
+  const [tries, setTries] = useState(0); // Try again: a new key refetches this feed only
+  const { data, error } = useSource(() => businesses.loops(), "knowledge", String(tries));
   const [filter, setFilter] = useState<Filter>("All");
   const [reading, setReading] = useState<{ path: string; title: string; what: string } | null>(null);
   const [slots, setSlots] = useState<Record<string, Slot>>({});
@@ -169,7 +170,7 @@ function Results() {
   const [rev, setRev] = useState(0); // bumped after each save so the open note is read again
 
   const patched = useMemo(() => data && { ...data, notes: data.notes.map((n) => (saved[n.path] ? { ...n, review: saved[n.path].to } : n)) }, [data, saved]);
-  // A failed background refresh clears `data`; the open note stays, using the last feed that loaded.
+  // A failed refresh clears `data`; the list and the open note stay, using the last feed that loaded.
   const last = useRef<LoopFeed | undefined>(undefined);
   if (patched) last.current = patched;
   const feed = patched ?? last.current;
@@ -219,13 +220,20 @@ function Results() {
     );
   }
 
-  const count = (f: Filter) => patched?.notes.filter((n) => (f === "Needs review" ? n.review === "pending" : f === "All" || n.loop === f)).length ?? 0;
-  const shown = patched?.notes.filter((n) => (filter === "Needs review" ? n.review === "pending" : filter === "All" || n.loop === filter)) ?? [];
+  const count = (f: Filter) => feed?.notes.filter((n) => (f === "Needs review" ? n.review === "pending" : f === "All" || n.loop === f)).length ?? 0;
+  const shown = feed?.notes.filter((n) => (filter === "Needs review" ? n.review === "pending" : filter === "All" || n.loop === filter)) ?? [];
+  // The error and a way to retry, shown above the last list that loaded (or alone if none did).
+  const failed = error && (
+    <p role="alert" className="pt-3 text-[13px] text-ink-3">
+      {feed ? "Could not refresh. " : ""}{error.message}{" "}
+      <button type="button" onClick={() => setTries((t) => t + 1)} className="text-accent-text underline underline-offset-4 hover:text-ink">Try again</button>
+    </p>
+  );
 
   return (
     <Card
       title="Loop results"
-      corner={data && data.hubs.map((h, i) => (
+      corner={feed && feed.hubs.map((h, i) => (
         <span key={h.path}>
           {i > 0 && " · "}
           <button type="button" onClick={() => open(h.path, h.title)} className="text-accent-text underline-offset-4 hover:underline">{h.loop} hub</button>
@@ -237,21 +245,22 @@ function Results() {
           <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
             className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors md:h-[26px] md:text-[12px] ${filter === f ? "border-line-strong bg-hover text-ink" : "border-line text-ink-2 hover:border-line-strong hover:text-ink"}`}>
             {f}
-            {data && <span className="tabular text-ink-3">{count(f)}</span>}
+            {feed && <span className="tabular text-ink-3">{count(f)}</span>}
           </button>
         ))}
       </div>
       <Notice notice={notice} slot={notice?.undo && slots[notice.undo.path]} onUndo={() => notice?.undo && mark(notice.undo, "pending")} />
+      {failed}
       {shown.length ? (
         <>
           <ul className="mt-2">{shown.map((n) => <Row key={n.path} n={n} slot={slots[n.path]} onOpen={() => open(n.path, n.title, n.what)} onReview={() => mark(n, "reviewed")} />)}</ul>
-          {data && data.total > data.notes.length && <p className="tabular mt-3 text-[12px] text-ink-3">Showing the newest {data.notes.length} of {data.total} notes.</p>}
+          {feed && feed.total > feed.notes.length && <p className="tabular mt-3 text-[12px] text-ink-3">Showing the newest {feed.notes.length} of {feed.total} notes.</p>}
         </>
-      ) : data ? (
+      ) : feed ? (
         <div className="pt-4"><Quiet>{filter === "Needs review" ? "Nothing waiting for your review." : filter === "All" ? "Nothing shipped yet." : `The ${filter.toLowerCase()} loop has not shipped anything yet.`}</Quiet></div>
-      ) : error ? (
-        <div className="pt-4"><Quiet>{error.message}</Quiet></div>
-      ) : null}
+      ) : error ? null : (
+        <div className="pt-4"><Quiet>Loading loop results…</Quiet></div>
+      )}
     </Card>
   );
 }
