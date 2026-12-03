@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { after, before, test } from "node:test";
-import { clearCache } from "../src/cloud/github.ts";
+import { cached, clearCache } from "../src/cloud/github.ts";
 import { handleApi } from "../src/cloud/worker.ts";
 import { darkHtml, financeRuns, legalRuns, nextRun, parseLoopNote, pickNewest, shippedIds, sortFeed } from "../src/server/loop-notes.ts";
 import { loopFeed, flowchart } from "../src/server/loops.ts";
@@ -249,4 +249,24 @@ test("loop feed fetch: a server that hangs (before or during the answer) becomes
     server.closeAllConnections();
     server.close();
   }
+});
+
+test("cloud read cache: never hands a read still in flight to another caller; keeps finished answers; a write drops reads that started before it", async () => {
+  // On Cloudflare a request cannot wait on another request's fetch: if the first request ends early (one failed read),
+  // the shared read never settles and the next Loop results request hangs. So only finished answers are shared.
+  clearCache();
+  let calls = 0;
+  const slow = () => new Promise<string>((r) => setTimeout(() => r(`v${++calls}`), 20));
+  const [a, b] = await Promise.all([cached("k", slow), cached("k", slow)]);
+  assert.equal(calls, 2, "a second caller must not get the first caller's read while it is in flight");
+  assert.deepEqual([a, b], ["v1", "v2"]);
+  assert.equal(await cached("k", slow), "v2", "a finished answer is reused within 30 s");
+  assert.equal(calls, 2);
+  await assert.rejects(cached("bad", () => Promise.reject(new Error("GitHub answered 500."))), /500/);
+  assert.equal(await cached("bad", async () => "ok"), "ok", "a failed read is not cached");
+  const before = cached("w", slow);
+  clearCache(); // a write lands while that read is still running
+  await before;
+  assert.equal(await cached("w", async () => "fresh"), "fresh", "a read that started before a write is not stored");
+  clearCache();
 });

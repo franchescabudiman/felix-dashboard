@@ -10,14 +10,21 @@ export interface GhEnv { GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRA
 export interface GhFile { bin: string; sha: string }
 
 const CACHE_MS = 30_000;
-const cache = new Map<string, { at: number; v: Promise<unknown> }>();
-export const clearCache = () => cache.clear();
-export function cached<T>(key: string, fn: () => Promise<T>, ms = CACHE_MS): Promise<T> {
+/**
+ * Finished answers only, never a read still in flight. A Worker request cannot wait on another request's fetch: when
+ * that request ends first (the loop feed fails fast on one bad read), its unfinished reads never settle, and every
+ * later request that picked them up hung until Cloudflare killed it. That emptied the Loop results card.
+ * shortcut: two requests that need the same file at the same moment both read it; fine at one user's traffic.
+ */
+const cache = new Map<string, { at: number; v: unknown }>();
+let gen = 0; // bumped by every write, so a read that started before the write never stores the old answer
+export const clearCache = () => { cache.clear(); gen++; };
+export async function cached<T>(key: string, fn: () => Promise<T>, ms = CACHE_MS): Promise<T> {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < ms) return hit.v as Promise<T>;
-  const v = fn();
-  cache.set(key, { at: Date.now(), v });
-  v.catch(() => cache.delete(key));
+  if (hit && Date.now() - hit.at < ms) return hit.v as T;
+  const g = gen;
+  const v = await fn();
+  if (g === gen) cache.set(key, { at: Date.now(), v });
   return v;
 }
 
