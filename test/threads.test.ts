@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Conversation } from "../src/data/types.ts";
-import { felixNow, groupByLane, isUnread, lanesIn, markSeen, mergeThreads, pendingReply, preview, progressLine, readReplyNow, stateOf, waited } from "../src/lib/threads.ts";
+import { felixNow, groupByLane, isUnread, lanesIn, markSeen, mergeThreads, pendingReply, preview, progressLine, readReplyNow, stateOf, toFollow, waited } from "../src/lib/threads.ts";
 
 const t = (id: string, updated: string, extra: Partial<Conversation> = {}): Conversation => ({
   id, title: id, updated, messages: [{ role: "user", text: "q" }, { role: "felix", text: "a" }], ...extra,
@@ -77,15 +77,16 @@ test("progress: a working line quiet for over 5 minutes says so", () => {
   assert.deepEqual(l.detail, ["7m 00s", "no update for 7m 00s"]);
 });
 
-test("progress: the reply is read every 3rd poll while fast, every poll when slow, and at once on done or error", () => {
+test("progress: the reply is read every 3rd poll while fast, every 4th when slow, and at once on done or error", () => {
   const w = prog("working", "x", "2026-12-08T10:00:00Z");
   assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => readReplyNow(w, i, true)), [false, false, true, false, false, true]);
-  assert.deepEqual([0, 1, 2].map((i) => readReplyNow(null, i, false)), [true, true, true]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map((i) => readReplyNow(null, i, false)), [false, false, false, true, false, false, false, true]);
+  assert.equal(readReplyNow(prog("done", "", "2026-12-08T10:00:00Z"), 0, false), true, "done is read at once when slow too");
   assert.equal(readReplyNow(prog("done", "", "2026-12-08T10:00:00Z"), 0, true), true);
   assert.equal(readReplyNow(prog("error", "", "2026-12-08T10:00:00Z"), 1, true), true);
 });
 
-test("progress: Felix is idle until a thread waits; working beats waiting; one slot per thread", () => {
+test("progress: no messages waiting until a thread waits; working beats waiting; one slot per thread", () => {
   const th = (id: string, updated: string, status: string, last: object, extra: object = {}) => ({ id, updated, status, messages: [{ role: "user", text: "q" }, last], ...extra }) as never;
   const wait = (progress?: unknown) => ({ role: "felix", text: "", progress });
   assert.deepEqual(felixNow([], T0), { phase: "idle", label: "Idle", count: 0 });
@@ -98,4 +99,15 @@ test("progress: Felix is idle until a thread waits; working beats waiting; one s
   assert.deepEqual(felixNow([waiting, working], T0), { phase: "working", label: "Working: Checking calendar", count: 2 });
   const mac = th("m", "2026-12-08T09:59:00Z", "waiting", { role: "felix", text: "Today" }, { streaming: true });
   assert.equal(felixNow([mac], T0).label, "Working: writing the reply");
+});
+
+test("progress: a page follows only the newest 3 waiting threads under 3 hours old", () => {
+  const t = (id: string, updated: string, waitingTurn?: number) => ({ id, title: id, updated, messages: [], waitingTurn }) as never as { id: string };
+  const threads = [
+    t("old", "2026-12-08T06:59:00Z", 1), // over 3 hours before T0 (10:00)
+    t("done", "2026-12-08T09:59:00Z"), // answered: no waitingTurn
+    t("a", "2026-12-08T09:00:00Z", 1), t("b", "2026-12-08T09:30:00Z", 2), t("c", "2026-12-08T09:10:00Z", 1), t("d", "2026-12-08T08:00:00Z", 3),
+  ];
+  assert.deepEqual(toFollow(threads as never, T0).map((c: { id: string }) => c.id), ["b", "c", "a"]);
+  assert.deepEqual(toFollow([], T0), []);
 });

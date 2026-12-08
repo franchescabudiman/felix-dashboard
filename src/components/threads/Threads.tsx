@@ -8,7 +8,7 @@ import { toHtml } from "@/components/knowledge/note-html";
 import { InputBar } from "@/components/home/InputBar";
 import { LanePicker, LaneTag } from "@/components/home/lanes";
 import { formatAgo } from "@/lib/time";
-import { groupByLane, isUnread, lanesIn, markSeen, mergeThreads, preview, stateOf, type Seen } from "@/lib/threads";
+import { groupByLane, isUnread, lanesIn, markSeen, mergeThreads, preview, stateOf, toFollow, type Seen } from "@/lib/threads";
 import { FelixNow, Pending } from "./Pending";
 import { ACTIONS_CONVERSATION, newThreadId, resume, send, useLiveThreads, type Msg } from "./store";
 
@@ -43,7 +43,6 @@ const SessionLink = ({ href, text = "Open session" }: { href: string; text?: str
   </a>
 );
 
-const RESUME_MS = 3 * 3_600_000;
 const STATE_STYLE = { waiting: "bg-st-wait", answered: "bg-st-done", failed: "bg-st-fail" } as const;
 
 export function ThreadsPage() {
@@ -58,9 +57,9 @@ export function ThreadsPage() {
   const [lane, setLane] = useState<Lane>("felix");
   const input = useRef<HTMLInputElement>(null);
 
-  // A message still waiting for Felix (sent on another device, or before a reload) is followed like a fresh send, unless it is old: those would poll for nothing.
+  // A message still waiting for Felix (sent on another device, or before a reload) is followed like a fresh send: the newest 3 under 3 hours old.
   useEffect(() => {
-    for (const c of past ?? []) if (Date.now() - Date.parse(c.updated) < RESUME_MS) resume(c);
+    for (const c of toFollow(past ?? [], Date.now())) resume(c);
   }, [past]);
 
   const open = openId && openId !== "new" ? all.find((c) => c.id === openId) : undefined;

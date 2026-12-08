@@ -51,7 +51,7 @@ export function FelixNow({ threads }: { threads: Parameters<typeof felixNow>[0] 
   return (
     <p className="mb-2.5 flex h-7 items-center gap-2 rounded-full border border-line px-3 text-[12px] text-ink-2" role="status" title={f.phase === "idle" ? "No message from this dashboard is waiting for Felix" : undefined}>
       <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT[f.phase]}`} />
-      <span className="min-w-0 truncate">{f.phase === "idle" ? "Felix is idle" : f.label}</span>
+      <span className="min-w-0 truncate">{f.phase === "idle" ? "No messages waiting" : f.label}</span>
       {f.count > 1 && <span className="ml-auto shrink-0 font-mono text-[11px] text-ink-3">{f.count} threads</span>}
     </p>
   );

@@ -19,10 +19,12 @@ reads the same kind of data either way. See `BRIEF.md` for the full plan and `do
 - **Felix's progress:** under each unanswered message, a line says what Felix is doing: "Waiting for Felix to start · 42s",
   "Working: <step> · 2m 05s" (pulsing dot), then the reply; a failed run shows "Felix hit an error: <reason>" with Try again.
   A working line with no update for 5 minutes adds "no update for N min". A pill at the top of the thread list shows
-  "Felix is idle" or the busiest waiting thread's line. Felix reports through `scripts/inbox_status.py` in the Felix repo,
+  "No messages waiting" or the busiest waiting thread's line. Felix reports through `scripts/inbox_status.py` in the Felix repo,
   which pushes `memory/inbox/status/<turn id>.json`; the dashboard reads it through `GET /api/cloud/chat/status`. On the Mac
-  the runner reports its own steps. Cost: a waiting message makes about 960 GitHub reads an hour for its first 15
-  minutes, then 480 (limit 5000), only while the page is open and visible.
+  the runner reports its own steps. Cost is per waiting message and per open page (each device counts): about 960 GitHub
+  reads an hour for the first 15 minutes, then 300 (limit 5000 an hour). A page follows at most 3 saved waiting threads
+  (the newest, under 3 hours old) plus its own sends; the others show as waiting without polling until one ahead of them
+  is answered. Nothing is read while the page is hidden.
 - **Live data:** every panel shows Felix's real data. A panel with nothing yet says why in one line. Demo data only
   appears if you switch it on in Settings.
 - **Manual work:** when cloud Felix needs your Mac (an app, a logged-in browser), it shows on the Workflow page as "Manual work ·

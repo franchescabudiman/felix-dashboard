@@ -182,8 +182,9 @@ const FAST_MS = 15 * 60_000;
  * Follows one turn until Felix's reply file exists (GitHub reads through the worker, never the model; only while the
  * page is visible, no time limit). Every 5 s it reads the turn's status file (scripts/inbox_status.py writes it): one
  * GitHub call. The reply is read every 15 s, or at once when the status says done or error, so a pushed reply shows
- * within seconds. That is about 960 GitHub calls an hour per waiting message (limit 5000 an hour for the token); after
- * 15 minutes it slows to one status and one reply read every 15 s (480 an hour). `how.woke`: true = Felix was woken,
+ * within seconds. That is about 960 GitHub calls an hour per waiting message per open page (limit 5000 an hour for the
+ * token); after 15 minutes it slows to a status read every 15 s and a reply read every 60 s (300 an hour). A page
+ * follows at most 3 saved waiting threads (`toFollow`) plus its own sends. `how.woke`: true = Felix was woken,
  * false = only saved (`how.why` says why), undefined = sent earlier, so unknown.
  */
 async function* watchTurn(conversationId: string, n: number, sent: number, how: { woke?: boolean; why?: string }, main: string | null, signal?: AbortSignal): AsyncGenerator<ChatEvent> {

@@ -125,9 +125,12 @@ What you see after sending:
   is still no answer after 10 minutes, it says so and offers **Open in Claude**.
 - **Progress line**: above that text, "Waiting for Felix to start · 42s" becomes "Working: <step> · 2m 05s" once Felix
   runs `scripts/inbox_status.py <turn id> working "<step>"` (it pushes `memory/inbox/status/<turn id>.json`); a failed run
-  shows "Felix hit an error: <reason>". The pill at the top of the thread list says "Felix is idle" or what is running.
-  Cost: the page reads that status file every 5 s and the reply every 15 s (about 960 GitHub calls an hour per waiting
-  message, limit 5000), slowing to 480 an hour after 15 minutes; nothing is read while the page is hidden.
+  shows "Felix hit an error: <reason>". The pill at the top of the thread list says "No messages waiting" or what is running.
+  Cost is per waiting message and per open page (each device counts): the page reads that status file every 5 s and the
+  reply every 15 s (about 960 GitHub calls an hour, limit 5000 an hour), slowing to a status read every 15 s and a reply
+  read every 60 s (300 an hour) after 15 minutes. A page follows at most 3 saved waiting threads (the newest, under 3
+  hours old) plus its own sends; the others show as waiting without polling until one ahead of them is answered. Nothing
+  is read while the page is hidden.
 - **"Saved for Felix · … Felix answers at its next turn, the next time it runs"**: saved, but Felix was not woken
   (no token yet, the hourly limit, or the poke failed; the reason is shown). "Next turn" means the next time the
   main-lane Felix runs: when you message Felix in the Claude app, or a scheduled run. On a phone-only day that can be

@@ -108,8 +108,20 @@ export function felixNow(
 }
 
 /**
- * After a status read: read the reply file too? Every 3rd poll (15 s) while fast, every poll when slow, and at once when
- * Felix says done or error. Keeps a waiting message to about one GitHub call per 5 s (see watchTurn).
+ * After a status read: read the reply file too? Every 3rd poll (15 s) while fast, every 4th poll (60 s) when slow, and at
+ * once when Felix says done or error, so a pushed reply still shows within seconds (see watchTurn for the cost).
  */
 export const readReplyNow = (p: Progress | null, tick: number, fast: boolean) =>
-  p?.state === "done" || p?.state === "error" || tick % (fast ? 3 : 1) === (fast ? 2 : 0);
+  p?.state === "done" || p?.state === "error" || tick % (fast ? 3 : 4) === (fast ? 2 : 3);
+
+/** Saved threads still waiting that are older than this are not followed: they would poll for nothing. */
+export const RESUME_MS = 3 * 3_600_000;
+/** At most this many saved waiting threads are followed per open page, to cap GitHub calls (see watchTurn). */
+export const MAX_FOLLOWED = 3;
+
+/**
+ * The saved threads this page should follow: still waiting for Felix, sent in the last 3 hours, newest 3. The others show
+ * "Waiting for Felix" without polling; when a followed one is answered the list reloads and the next one is followed.
+ */
+export const toFollow = <T extends Conversation>(threads: readonly T[], now: number): T[] =>
+  newestFirst(threads.filter((c) => c.waitingTurn !== undefined && now - Date.parse(c.updated) < RESUME_MS), (c) => c.updated, keep).slice(0, MAX_FOLLOWED);
