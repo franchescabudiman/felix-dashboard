@@ -67,6 +67,22 @@ let past: Conversation[] = [
     ],
   },
   {
+    id: "h5",
+    title: "Plan for the week",
+    lane: "felix",
+    status: "answered",
+    updated: ago(1),
+    messages: [
+      { role: "user", text: "What should I focus on this week? Keep it short but give me the reasons." },
+      {
+        role: "felix",
+        text: "## This week\n- **Swify invoices:** twelve drafts wait on your approval. Approving them first keeps cash on time.\n- **Design review:** Wednesday at 3:30 PM. The deck is ready; one slide needs your numbers.\n- **YUMA hours:** log by Friday, the reminder is set.\n\nEverything else is running on its own. The finance loop drafted a costs model with two assumptions for you to check when you have ten minutes.\n\nNothing here needs a reply today.",
+      },
+      { role: "user", text: "Thanks. Move the YUMA reminder to Thursday." },
+      { role: "felix", text: "Done. The YUMA reminder is now Thursday at 5:00 PM." },
+    ],
+  },
+  {
     id: "h4",
     title: "Swify finance loop: costs model",
     lane: "routine",

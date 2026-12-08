@@ -39,12 +39,13 @@ const sizes = [
     await page.screenshot({ path: path.join(out, `home-usage-${s.tag}.png`) });
     await page.keyboard.press("Escape");
 
-    // Conversation open, reply finished.
+    // Sending opens the new thread in Threads; reply finished.
     await page.getByLabel("Ask Felix").fill("What is on my schedule today?");
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.body.innerText.includes("Swify client call at 8:00 PM"), null, { timeout: 15000 });
+    await page.waitForURL(/\/threads\?t=/);
+    await page.waitForFunction(() => document.body.innerText.includes("Swify client call 8:00 PM"), null, { timeout: 15000 });
     await page.waitForTimeout(1500);
-    await page.screenshot({ path: path.join(out, `home-conversation-${s.tag}.png`) });
+    await page.screenshot({ path: path.join(out, `threads-conversation-${s.tag}.png`) });
 
     report[s.tag].consoleErrors = errors;
     await ctx.close();

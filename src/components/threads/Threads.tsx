@@ -92,6 +92,7 @@ export function ThreadsPage() {
   const showThread = openId !== null;
   const groups = groupByLane(all, only);
   const present = lanesIn(all);
+  const waiting = all.filter((c) => stateOf(c) === "waiting").length;
   const chip = (id: Lane | "all", label: string) => (
     <button key={id} type="button" aria-pressed={only === id} onClick={() => setOnly(id)}
       className={`h-7 shrink-0 rounded-full border px-3 text-[12px] transition-colors ${only === id ? "border-accent-line/60 bg-hover text-ink" : "border-line-strong text-ink-3 hover:text-ink"}`}>
@@ -103,15 +104,20 @@ export function ThreadsPage() {
     <div className="mx-auto flex h-[calc(100dvh-56px-78px-env(safe-area-inset-bottom))] w-full max-w-[1400px] gap-5 px-[18px] pb-3 md:h-[calc(100dvh-56px)] md:px-7 md:pb-6">
       {/* Thread list. On a phone it is the whole page until a thread opens. */}
       <aside aria-label="Threads" className={`${showThread ? "hidden md:flex" : "flex"} min-h-0 w-full flex-col md:w-[300px] md:shrink-0 lg:w-[340px]`}>
-        <div className="flex items-center gap-2 pb-3">
-          <div className="-my-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-1" role="group" aria-label="Filter by lane">
-            {chip("all", "All")}
-            {present.map((l) => chip(l, LANE_LABEL[l]))}
-          </div>
+        <div className="flex items-center justify-between gap-2 pb-2.5">
+          <span className="text-[12px] text-ink-3">
+            {all.length ? `${all.length} ${all.length === 1 ? "thread" : "threads"}${waiting ? ` · ${waiting} waiting` : ""}` : ""}
+          </span>
           <button type="button" onClick={() => go("new")} className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white">
             <Plus width={14} height={14} strokeWidth={2} aria-hidden /> New thread
           </button>
         </div>
+        {present.length > 1 && (
+          <div className="flex flex-wrap gap-1.5 pb-3" role="group" aria-label="Filter by lane">
+            {chip("all", "All")}
+            {present.map((l) => chip(l, LANE_LABEL[l]))}
+          </div>
+        )}
         <div className="-mx-2 min-h-0 flex-1 overflow-y-auto px-2">
           {groups.length === 0 ? (
             <p className="px-2 py-6 text-[13px] leading-relaxed text-ink-3">
@@ -222,7 +228,7 @@ function Stream({ thread, onRetry }: { thread: Thread; onRetry: (text: string) =
                 {m.at && m.text && <span className="font-mono text-[10.5px] text-ink-3">{timeOf(m.at)}</span>}
               </span>
               {m.text ? (
-                <div className={`max-w-[68ch] break-words text-[14.5px] leading-relaxed [&>p+p]:mt-2 ${m.error ? "text-st-fail" : "text-ink"}`}
+                <div className={`max-w-[68ch] break-words text-[14.5px] leading-relaxed [&>*+p]:mt-2 [&>h3:first-child]:mt-0 ${m.error ? "text-st-fail" : "text-ink"}`}
                   dangerouslySetInnerHTML={{ __html: toHtml(m.text, "", () => false) }} />
               ) : (
                 <p className="flex items-start gap-2 text-[13.5px] leading-relaxed text-ink-2" role="status">
