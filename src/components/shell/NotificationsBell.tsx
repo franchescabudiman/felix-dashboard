@@ -10,8 +10,8 @@ export function NotificationsBell() {
   const a = useSource(() => approvals.pending(), "approvals").data ?? [];
   const failed = (useSource(() => tasks.list(), "tasks").data ?? []).filter((t) => t.status === "failed");
   const items = [
-    ...a.filter((x) => !x.saved).map((x) => ({ id: x.id, text: `Needs approval: ${x.title}`, href: "/agent" })),
-    ...failed.map((t) => ({ id: t.id, text: `Failed: ${t.name}`, href: "/agent" })),
+    ...a.filter((x) => !x.saved).map((x) => ({ id: x.id, text: `Needs approval: ${x.title}`, href: "/workflow" })),
+    ...failed.map((t) => ({ id: t.id, text: `Failed: ${t.name}`, href: "/workflow" })),
   ];
 
   useEffect(() => {

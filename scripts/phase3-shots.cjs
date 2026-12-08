@@ -72,7 +72,7 @@ const settle = (page) => page.waitForTimeout(1500);
     await page.keyboard.press("Escape");
 
     // Agent: tasks and activity from events.jsonl, approvals from both blockers files.
-    await page.goto(base + "/agent", { waitUntil: "load" });
+    await page.goto(base + "/workflow", { waitUntil: "load" });
     await page.getByText("Fix booking form validation").waitFor();
     await shot("agent");
     if (!s.mobile) {

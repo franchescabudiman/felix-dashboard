@@ -1,6 +1,6 @@
-import { Briefcase, House, Settings } from "lucide-react";
+import { Briefcase, House, Settings, Workflow } from "lucide-react";
 import type { ComponentType, SVGProps } from "react";
-import { AgentIcon, KnowledgeIcon } from "./icons";
+import { KnowledgeIcon } from "./icons";
 
 export interface NavItem {
   href: string;
@@ -12,7 +12,7 @@ export interface NavItem {
 
 export const NAV: NavItem[] = [
   { href: "/", label: "Home", icon: House },
-  { href: "/agent", label: "Agent", icon: AgentIcon },
+  { href: "/workflow", label: "Workflow", icon: Workflow },
   { href: "/knowledge", label: "Knowledge", icon: KnowledgeIcon },
   { href: "/businesses", label: "Businesses", shortLabel: "Business", icon: Briefcase },
   { href: "/settings", label: "Settings", icon: Settings },

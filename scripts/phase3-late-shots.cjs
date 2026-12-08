@@ -38,7 +38,7 @@ const LATE = 20000;
       await page.waitForTimeout(1200);
       await page.screenshot({ path: path.join(out, `${name}-1440x900.png`) });
     };
-    await page.goto(base + "/agent", { waitUntil: "load" });
+    await page.goto(base + "/workflow", { waitUntil: "load" });
     const sw = page.locator("section", { hasText: "Connect Swify accounts" }).first();
     await sw.getByRole("button", { name: "Approve" }).click();
     const t0 = Date.now();

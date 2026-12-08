@@ -11,7 +11,7 @@ const sizes = [
   { tag: "1440x900", width: 1440, height: 900, dpr: 1 },
   { tag: "390x844", width: 390, height: 844, dpr: 2, mobile: true },
 ];
-const pages = [["home", "/?particles=" + 0], ["agent", "/agent"], ["knowledge", "/knowledge"], ["businesses", "/businesses"], ["settings", "/settings"]];
+const pages = [["home", "/?particles=" + 0], ["agent", "/workflow"], ["knowledge", "/knowledge"], ["businesses", "/businesses"], ["settings", "/settings"]];
 
 (async () => {
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { parseSchedule, validateEntry } from "../src/data/schedule-spec.ts";
+import { nextRun, parseSchedule, validateEntry } from "../src/data/schedule-spec.ts";
 import { plist, syncLaunchd } from "../src/server/launchd.ts";
 import { createSchedule, readSchedules, schedulesFile } from "../src/server/schedules.ts";
 import { tempFelix } from "./helpers.ts";
@@ -63,4 +63,13 @@ test("launchd plist: no shell, escaped task, calendar intervals, logs in .dashbo
   const r = await syncLaunchd({ dryRun: true, log: (s) => out.push(s) });
   assert.equal(r.dryRun, true);
   assert.match(out.join("\n"), /would write 1 plist/);
+});
+
+test("nextRun: the next daily, weekday and weekly time after now; none for no intervals", () => {
+  const from = new Date(2026, 11, 8, 10, 0); // Tue 8 Dec 2026, 10:00
+  assert.deepEqual(nextRun(parseSchedule("daily 07:00").intervals, from), new Date(2026, 11, 9, 7, 0));
+  assert.deepEqual(nextRun(parseSchedule("daily 17:30").intervals, from), new Date(2026, 11, 8, 17, 30));
+  assert.deepEqual(nextRun(parseSchedule("weekdays 09:00").intervals, new Date(2026, 11, 11, 10, 0)), new Date(2026, 11, 14, 9, 0), "Friday morning to Monday");
+  assert.deepEqual(nextRun(parseSchedule("weekly mon 07:00").intervals, from), new Date(2026, 11, 14, 7, 0));
+  assert.equal(nextRun([], from), null);
 });

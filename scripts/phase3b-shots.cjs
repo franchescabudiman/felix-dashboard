@@ -62,7 +62,7 @@ const settle = (page) => page.waitForTimeout(1500);
       await page.locator("section[aria-label=Conversation]").getByRole("link", { name: "Open in Claude" }).waitFor();
       await shot("home-chat");
       await page.keyboard.press("Escape");
-      await page.goto(base + "/agent", { waitUntil: "load" });
+      await page.goto(base + "/workflow", { waitUntil: "load" });
       await page.getByText("Pick a way to connect Swify's Gmail and Drive").waitFor();
       assert.ok(await page.getByText("No live activity yet: Felix's activity log isn't switched on in the cloud.").count() >= 1);
       await page.getByText("No tasks yet.").waitFor();
@@ -120,15 +120,15 @@ const settle = (page) => page.waitForTimeout(1500);
     }
 
     // Agent: approvals and manual work.
-    await page.goto(base + "/agent", { waitUntil: "load" });
+    await page.goto(base + "/workflow", { waitUntil: "load" });
     const manual = page.locator("section", { hasText: "Export the laser-cut decor files from Rhino" }).first();
     await manual.waitFor();
     await page.getByText("Your Mac is on it.").waitFor();
     if (cloud) {
       await manual.getByText("Waiting for your Mac.").waitFor();
       // The link only works on the Mac, so phones do not show it.
-      if (s.mobile) assert.equal(await manual.locator('a[href="http://localhost:3000/agent"]').isVisible(), false);
-      else assert.equal(await manual.getByRole("link", { name: "Open on my Mac" }).getAttribute("href"), "http://localhost:3000/agent");
+      if (s.mobile) assert.equal(await manual.locator('a[href="http://localhost:3000/workflow"]').isVisible(), false);
+      else assert.equal(await manual.getByRole("link", { name: "Open on my Mac" }).getAttribute("href"), "http://localhost:3000/workflow");
     }
     await shot("agent");
 

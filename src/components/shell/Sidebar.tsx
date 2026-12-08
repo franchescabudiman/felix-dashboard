@@ -45,7 +45,7 @@ export function Sidebar() {
             >
               <Icon width={17} height={17} strokeWidth={1.6} aria-hidden />
               <span className="flex-1">{label}</span>
-              {href === "/agent" && pending > 0 && (
+              {href === "/workflow" && pending > 0 && (
                 <span
                   aria-label={`${pending} waiting on you`}
                   className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent/25 px-1 text-[11px] font-medium text-accent-text"

@@ -58,7 +58,7 @@ const FELIX_DIR_PATHS: Record<string, number> = {
   "src/server/kg.ts": 1, // graph.json
   "src/server/manual.ts": 2, // blockers.md and git pull
   "src/server/schedules.ts": 1, // schedules.json
-  "src/server/watch.ts": 4, // watched folders
+  "src/server/watch.ts": 5, // watched folders
   "src/server/launchd.ts": 1, // the job's working folder
   "src/server/runner.ts": 1, // Claude Code's working folder
   "src/app/api/health/route.ts": 1, // health checks

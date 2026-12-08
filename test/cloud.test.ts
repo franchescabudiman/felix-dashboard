@@ -225,6 +225,30 @@ test("chat without a routine: a note in the inbox, then Felix's reply file is sh
   assert.equal((await call("/chat/reply?conversation=../x&n=1")).status, 400);
 });
 
+test("lanes: a new thread carries its lane, a follow-up stays in it, old turns are Felix's, bad lanes are refused", async () => {
+  const r = await call("/chat/send", { body: { message: "Swify question", conversationId: "cl1", lane: "swify" } });
+  assert.equal(r.status, 200);
+  assert.match(fake.file(INBOX), /lane: swify/);
+  await call("/chat/send", { body: { message: "follow up", conversationId: "cl1", lane: "local" } });
+  const turns = parseTurns(fake.file(INBOX)).filter((t) => t.conversation === "cl1");
+  assert.deepEqual(turns.map((t) => t.lane), ["swify", "swify"], "the follow-up keeps the thread's lane");
+  await call("/chat/send", { body: { message: "plain", conversationId: "cl2" } });
+  assert.doesNotMatch(fake.file(INBOX).split("cl2-1")[1].split("```")[0], /lane:/, "the default lane is not written");
+  assert.equal(parseTurns(fake.file(INBOX)).find((t) => t.conversation === "cl2")!.lane, "felix");
+  assert.equal((await call("/chat/send", { body: { message: "x", conversationId: "cl3", lane: "nope" } })).status, 400);
+  const h = (await call("/chat/history")).json;
+  assert.deepEqual([h.find((c: any) => c.id === "cl1").lane, h.find((c: any) => c.id === "cl1").status], ["swify", "waiting"]);
+  fake.felixCommit("memory/inbox/replies/cl1-2.md", "---\ntype: inbox-reply\n---\nDone.\n");
+  assert.equal((await call("/chat/history")).json.find((c: any) => c.id === "cl1").status, "answered");
+});
+
+test("workflows: the generated list is served from the repo; a missing file says how to make it", async () => {
+  assert.equal((await call("/workflows")).status, 404);
+  fake.felixCommit("outputs/dashboard/workflows.json", JSON.stringify({ items: [], errors: [] }));
+  clearCache();
+  assert.deepEqual((await call("/workflows")).json, { items: [], errors: [] });
+});
+
 test("main session link: shown only when MAIN_SESSION_URL is a claude.ai address; waiting notes carry it", async () => {
   const MAIN = "https://claude.ai/code/session_main123";
   assert.deepEqual((await call("/chat/config")).json, { mainSessionUrl: null, routine: false });
