@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { claudeArgs, history, readLine, reserve, type Chunk, type ParseState } from "../src/server/runner.ts";
+import { claudeArgs, history, readLine, reserve, rolloverDecision, transcriptPath, type Chunk, type ParseState } from "../src/server/runner.ts";
 import { FIXTURES, tempFelix } from "./helpers.ts";
 
 // Never the real claude: the fake emits realistic stream-json and costs nothing.
@@ -120,4 +120,18 @@ test("actions wait for Felix: a missing binary or an error result rejects, and H
     "Approved B-2", "Noted: Approved B-2. Resuming tha", "Felix did not answer: Felix stopp",
     "Approved B-3", "Noted: Approved B-3. Resuming tha",
   ]);
+});
+
+test("rolloverDecision: thresholds, 0 = off, missing stats resume", () => {
+  assert.equal(rolloverDecision("10 50000").action, "resume");
+  assert.equal(rolloverDecision("55 150000").action, "resume", "limits are exclusive");
+  assert.equal(rolloverDecision("56 1000").action, "rollover");
+  assert.equal(rolloverDecision("1 150001").action, "rollover");
+  assert.equal(rolloverDecision("999 999999", 0, 0).action, "resume");
+  assert.equal(rolloverDecision(null).action, "resume");
+  assert.equal(rolloverDecision("garbage").action, "resume");
+});
+
+test("transcriptPath replaces non-alphanumerics with dashes", () => {
+  assert.equal(transcriptPath("/Users/a b/felix repo", "S1", "/h"), "/h/.claude/projects/-Users-a-b-felix-repo/S1.jsonl");
 });

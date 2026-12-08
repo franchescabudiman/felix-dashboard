@@ -1,4 +1,6 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
 import { felixDir, httpError, readDash, writeDash } from "./felix-dir.ts";
 
 /**
@@ -21,6 +23,59 @@ const MAX_RUN_MS = 30 * 60_000;
 export const MODELS = ["opus", "sonnet", "haiku"];
 /** Approvals and retries go to this conversation, so Felix keeps their context and History shows the replies. */
 export const ACTIONS_ID = "dashboard-actions";
+
+/** Session rollover (token-diet): a session idle longer than this, or holding more context, restarts with a handoff. 0 = off. */
+export const MAX_IDLE_MIN = 55;
+export const MAX_CTX_TOKENS = 150_000;
+
+/**
+ * Pure decision. `statsOut` is the output of `handoff.py --stats` ("<idle-min> <ctx-tokens>"), or null when the
+ * transcript or the script is unavailable: then keep the old behaviour (resume).
+ */
+export function rolloverDecision(statsOut: string | null, maxIdle = MAX_IDLE_MIN, maxCtx = MAX_CTX_TOKENS) {
+  const m = statsOut?.trim().match(/^(\d+) (\d+)$/);
+  if (!m) return { action: "resume" as const, why: "no stats, resuming" };
+  const idle = Number(m[1]), ctx = Number(m[2]);
+  const roll = (maxIdle > 0 && idle > maxIdle) || (maxCtx > 0 && ctx > maxCtx);
+  return { action: roll ? ("rollover" as const) : ("resume" as const), idle, ctx, why: roll ? "over limit" : "within limits" };
+}
+
+/** Claude Code keeps a session at ~/.claude/projects/<cwd, non-alphanumerics as "-">/<id>.jsonl. */
+export const transcriptPath = (cwd: string, sessionId: string, home = os.homedir()) =>
+  path.join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
+
+// cwd is the felix repo so python3 resolves its pinned version there.
+const py = (cwd: string, args: string[]) =>
+  new Promise<string>((res, rej) =>
+    execFile("python3", [path.join(cwd, "scripts", "handoff.py"), ...args], { cwd, timeout: 20_000, maxBuffer: 1 << 20 }, (e, out, err) =>
+      e ? rej(new Error(err.trim().split("\n").pop() || e.message.split("\n")[0])) : res(out),
+    ),
+  );
+
+/**
+ * Decides resume vs rollover for a stored session and logs it to .dashboard/rollover.json (last 200, gitignored).
+ * Returns the handoff text when the session should not be resumed. Any failure (missing transcript, handoff.py error)
+ * falls back to resume. One run at a time (`reserve`) also keeps this runner to one lane, inside the max-3-lanes rule.
+ */
+async function rollover(cwd: string, sessionId: string): Promise<string | null> {
+  let d: ReturnType<typeof rolloverDecision> = { action: "resume", why: "no stats, resuming" };
+  let handoff: string | null = null;
+  try {
+    const file = transcriptPath(cwd, sessionId);
+    d = rolloverDecision(await py(cwd, ["--stats", "--transcript", file])); // exits "no transcript" when the file is missing
+    if (d.action === "rollover") handoff = await py(cwd, ["--project", "felix", "--transcript", file]);
+  } catch (e) {
+    d = { action: "resume", why: `handoff.py failed (${e instanceof Error ? e.message : "error"}), resuming` };
+    handoff = null;
+  }
+  try {
+    const log = await readDash<unknown[]>("rollover.json", []);
+    await writeDash("rollover.json", [...log, { at: new Date().toISOString(), sessionId, ...d }].slice(-200));
+  } catch {
+    /* logging is a convenience */
+  }
+  return handoff?.trim() || null;
+}
 
 export const claudeBin = () => process.env.FELIX_CLAUDE_BIN || "claude";
 
@@ -116,6 +171,10 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
     store = [];
   }
   const prev = store.find((c) => c.id === o.conversationId);
+  const cwd = felixDir();
+  const handoff = prev?.sessionId ? await rollover(cwd, prev.sessionId) : null;
+  const resume = handoff ? undefined : prev?.sessionId;
+  const input = handoff ? `${handoff}\n\n---\n\n${o.message}` : o.message;
   const env = { ...process.env };
   delete env.CLAUDECODE; // the dashboard may itself be started from a Claude Code shell
   delete env.CLAUDE_CODE_SUBAGENT_MODEL; // never force one model onto every subagent: Felix's Triage loop picks them
@@ -190,12 +249,12 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
     kill();
   }, MAX_RUN_MS);
 
-  child = spawn(/*turbopackIgnore: true*/ claudeBin(), claudeArgs({ resume: prev?.sessionId, model: o.model }), {
-    cwd: felixDir(), env, stdio: ["pipe", "pipe", "ignore"], detached: true,
+  child = spawn(/*turbopackIgnore: true*/ claudeBin(), claudeArgs({ resume, model: o.model }), {
+    cwd, env, stdio: ["pipe", "pipe", "ignore"], detached: true,
   });
   child.on("error", () => finish("Could not start Claude Code. Check that it is installed, or set FELIX_CLAUDE_BIN."));
   child.stdin!.on("error", () => {});
-  child.stdin!.end(o.message);
+  child.stdin!.end(input);
   let buf = "";
   child.stdout!.setEncoding("utf8");
   child.stdout!.on("data", (d: string) => {
