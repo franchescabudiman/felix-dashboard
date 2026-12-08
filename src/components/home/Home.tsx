@@ -1,14 +1,15 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { conversations, useSource } from "@/data";
+import { conversations, laneOf, useSource } from "@/data";
 import { modeOf, useSettings } from "@/lib/settings";
-import type { Conversation } from "@/data";
+import type { Conversation, Lane } from "@/data";
 import { Orb, type OrbState } from "@/components/orb/Orb";
-import { ApprovalCard, SubagentsCard, UpNextCard } from "./Cards";
+import { ActionNeededCard, SubagentsCard } from "./Cards";
 import { ConversationPanel, type Msg } from "./ConversationPanel";
 import { Hero } from "./Hero";
 import { InputBar } from "./InputBar";
+import { LanePicker } from "./lanes";
 
 const STATES: OrbState[] = ["idle", "listening", "thinking", "speaking"];
 const ACTIONS_CONVERSATION = "dashboard-actions";
@@ -22,6 +23,8 @@ export function Home() {
   const [listening, setListening] = useState(false);
   const [orbState, setOrbState] = useState<OrbState>("idle");
   const [forced, setForced] = useState<OrbState | null>(null);
+  /** The lane of the open thread, or where a new thread will go (Felix by default). */
+  const [lane, setLane] = useState<Lane>("felix");
 
   const input = useRef<HTMLInputElement>(null);
   const panelWrap = useRef<HTMLDivElement>(null);
@@ -34,6 +37,7 @@ export function Home() {
   const nextKey = useRef(0);
   const micTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const convoId = useRef(`c${Date.now()}`);
+  const laneRef = useRef<Lane>("felix");
   const sendRef = useRef<(t: string, voice?: boolean) => void>(() => {});
 
   // ?orb=thinking pins the orb state (used for design review).
@@ -103,6 +107,7 @@ export function Home() {
       stopAll();
       convoId.current = `c${Date.now()}`;
       setMessages([]);
+      setLane("felix");
     }
     const ctl = new AbortController();
     abort.current = ctl;
@@ -117,7 +122,7 @@ export function Home() {
     // Each send writes only to its own reply slot, however many messages come after it.
     const patch = (p: Partial<Msg>) => setMessages((m) => m.map((x) => (x.key === key ? { ...x, ...p } : x)));
     try {
-      for await (const chunk of conversations.ask(text, ctl.signal, convoId.current)) {
+      for await (const chunk of conversations.ask(text, ctl.signal, convoId.current, laneRef.current)) {
         if (typeof chunk !== "string") {
           patch({ status: chunk.text, href: chunk.href, linkText: chunk.linkText });
           if (chunk.waiting && abort.current === ctl) {
@@ -152,6 +157,8 @@ export function Home() {
         const convo: Conversation = {
           id: convoId.current,
           title: all.find((x) => x.role === "user")?.text.slice(0, 48) ?? "Conversation",
+          lane: laneRef.current,
+          status: "answered",
           updated: new Date().toISOString(),
           messages: all.filter((x) => x.text),
         };
@@ -161,6 +168,7 @@ export function Home() {
     }
   }, [stopAll]);
   sendRef.current = send;
+  laneRef.current = lane;
 
   const toggleMic = () => {
     if (listening) {
@@ -182,6 +190,7 @@ export function Home() {
     stopAll();
     convoId.current = `c${Date.now()}`;
     setMessages([]);
+    setLane("felix");
     setStreaming(false);
     setOrbState("idle");
     setView("chat");
@@ -193,6 +202,7 @@ export function Home() {
     setStreaming(false);
     setOrbState("idle");
     convoId.current = c.id;
+    setLane(laneOf(c.lane));
     setMessages(c.messages.map((m) => ({ ...m })));
     setView("chat");
   };
@@ -204,8 +214,14 @@ export function Home() {
   const shown = forced ?? orbState;
 
   return (
-    <div className="mx-auto flex w-full flex-1 flex-col px-[18px] pb-8 md:h-[calc(100dvh-56px)] md:flex-none md:px-8 md:pb-[59px]">
+    <div className="relative mx-auto flex w-full flex-1 flex-col px-[18px] pb-8 md:h-[calc(100dvh-56px)] md:flex-none md:px-8 md:pb-[59px]">
       <Hero />
+
+      {/* The switchyard: only here while something is running or waiting on her. Top-left on wide screens, above the chat on narrow ones. */}
+      <div className="z-10 mt-3 flex flex-col gap-3 empty:hidden lg:absolute lg:left-8 lg:top-1 lg:mt-0 lg:w-[290px]">
+        <SubagentsCard />
+        <ActionNeededCard />
+      </div>
 
       <div className="relative -mx-[18px] mt-1 h-[250px] shrink-0 md:mx-auto md:h-auto md:min-h-[260px] md:w-full md:max-w-[1000px] md:flex-1">
         <div
@@ -219,12 +235,13 @@ export function Home() {
           <Orb state={shown} levelRef={level} className="absolute inset-0" />
         </div>
         <div ref={panelWrap} className="pointer-events-none absolute inset-x-[18px] bottom-2 top-0 md:inset-x-0 md:bottom-3">
-          <ConversationPanel open={open} view={view} messages={messages} streaming={streaming} onView={setView} onClose={() => setOpen(false)} onNew={newConversation} onPick={pick} onRetry={(t) => send(t)} />
+          <ConversationPanel open={open} view={view} lane={lane} messages={messages} streaming={streaming} onView={setView} onClose={() => setOpen(false)} onNew={newConversation} onPick={pick} onRetry={(t) => send(t)} />
         </div>
       </div>
 
       <div className="mx-auto w-full max-w-[640px] shrink-0">
         <div ref={formWrap}>
+          <LanePicker lane={lane} locked={hasConvo} onChange={setLane} />
           <InputBar
             ref={input}
             busy={streaming}
@@ -253,12 +270,6 @@ export function Home() {
             </a>
           )}
         </div>
-      </div>
-
-      <div className="mx-auto mt-2 grid w-full max-w-[1060px] shrink-0 grid-cols-1 gap-[13px] md:mt-[28px] md:gap-3.5 md:grid-cols-[1fr_1fr_1.25fr]">
-        <UpNextCard />
-        <ApprovalCard />
-        <SubagentsCard />
       </div>
     </div>
   );

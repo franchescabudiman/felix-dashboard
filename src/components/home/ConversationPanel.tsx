@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { conversations, useSource } from "@/data";
 import { LANE_LABEL, LANES, laneOf } from "@/data";
 import type { Conversation, Lane } from "@/data";
-import { formatAgo } from "@/lib/time";
+import { formatAgo, newestFirst } from "@/lib/time";
 import { LaneTag } from "./lanes";
 
 export interface Msg {
@@ -123,9 +123,11 @@ export function ConversationPanel({ open, view, lane, messages, streaming, onVie
 function Threads({ past, only, onOnly, onPick }: { past: Conversation[]; only: Lane | "all"; onOnly: (l: Lane | "all") => void; onPick: (c: Conversation) => void }) {
   const at = (c: Conversation) => Date.parse(c.updated) || 0;
   const present = LANES.filter((l) => past.some((c) => laneOf(c.lane) === l));
-  const shown = present.filter((l) => only === "all" || l === only)
-    .map((l) => ({ lane: l, threads: past.filter((c) => laneOf(c.lane) === l).sort((a, b) => at(b) - at(a)) })) // same-time threads keep the order they came in
-    .sort((a, b) => at(b.threads[0]) - at(a.threads[0]));
+  // Same-time threads keep the order they came in.
+  const keep = () => 0;
+  const shown = newestFirst(
+    present.filter((l) => only === "all" || l === only).map((l) => ({ lane: l, threads: newestFirst(past.filter((c) => laneOf(c.lane) === l), (c) => c.updated, keep) })),
+    (g) => g.threads[0].updated, keep);
   const chip = (id: Lane | "all", label: string) => (
     <button key={id} type="button" aria-pressed={only === id} onClick={() => onOnly(id)}
       className={`h-7 shrink-0 rounded-full border px-3 text-[12px] transition-colors ${only === id ? "border-accent-line/60 bg-hover text-ink" : "border-line-strong text-ink-3 hover:text-ink"}`}>
