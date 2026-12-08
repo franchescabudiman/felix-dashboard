@@ -86,6 +86,35 @@ test("progress: the reply is read every 3rd poll while fast, every 4th when slow
   assert.equal(readReplyNow(prog("error", "", "2026-12-08T10:00:00Z"), 1, true), true);
 });
 
+test("progress: after done the reply is read at the next 3 polls, then at the normal pace (a done with no reply file)", () => {
+  const done = prog("done", "", "2026-12-08T10:00:00Z");
+  // watchTurn's loop for one hour with status "done" and no reply: 180 polls 5 s apart (15 min), then 180 polls 15 s apart.
+  let doneReads = 0, reads = 0;
+  for (let tick = 0; tick < 360; tick++) {
+    if (readReplyNow(done, tick, tick < 180, doneReads)) {
+      doneReads++;
+      reads++;
+    }
+  }
+  assert.equal(doneReads, reads);
+  assert.ok(reads <= 3 + 60 + 45, `${reads} reply reads in an hour, not 360`);
+  assert.deepEqual([0, 1, 2, 3, 4].map((d) => readReplyNow(done, 0, true, d)), [true, true, true, false, false]);
+  assert.equal(readReplyNow(done, 2, true, 3), true, "the normal pace goes on");
+});
+
+test("threads: an answered live copy gives way to a saved copy whose reply to the same message changed (\"on it\", then the answer)", () => {
+  const conv = (felix: string, extra: Partial<Conversation> = {}): Conversation =>
+    ({ id: "a", title: "a", updated: "2026-12-08T10:00:00Z", status: "answered", messages: [{ role: "user", text: "Book it" }, { role: "felix", text: felix }], ...extra });
+  assert.equal(mergeThreads([conv("Booked.")], [conv("On it.")])[0].messages[1].text, "Booked.");
+  assert.equal(mergeThreads([conv("On it.")], [conv("On it.", { title: "live" })])[0].title, "live", "same reply: the live copy stays");
+  assert.equal(mergeThreads([conv("Waiting for Felix.", { status: "waiting" })], [conv("On it.")])[0].messages[1].text, "On it.", "history not caught up yet");
+  assert.equal(mergeThreads([conv("Booked.")], [conv("", { status: "waiting" })])[0].status, "waiting", "a live copy still waiting stays");
+  const failed = { ...conv(""), messages: [{ role: "user", text: "Book it" }, { role: "felix", text: "Could not reach Felix.", error: true }] } as Conversation;
+  assert.equal(mergeThreads([conv("Booked.")], [failed])[0], failed, "a failed send keeps its error and Try again");
+  const older = { ...conv("Earlier answer."), messages: [{ role: "user", text: "Earlier" }, { role: "felix", text: "Earlier answer." }] } as Conversation;
+  assert.equal(mergeThreads([older], [conv("On it.")])[0].messages[1].text, "On it.", "a saved copy a message behind is not newer");
+});
+
 test("progress: no messages waiting until a thread waits; working beats waiting; one slot per thread", () => {
   const th = (id: string, updated: string, status: string, last: object, extra: object = {}) => ({ id, updated, status, messages: [{ role: "user", text: "q" }, last], ...extra }) as never;
   const wait = (progress?: unknown) => ({ role: "felix", text: "", progress });

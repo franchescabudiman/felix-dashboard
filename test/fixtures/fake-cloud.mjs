@@ -109,7 +109,7 @@ export async function startFakeCloud({ root, port = 0, replyAfterMs = -1, fireSt
         if (f) return send(res, 200, { type: "file", path: real, encoding: "base64", size: f.length, sha: blobSha(f), content: f.toString("base64").replace(/.{60}/g, "$&\n") });
         const kids = [...files.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1));
         if (!kids.length) return send(res, 404, { message: "Not Found" });
-        return send(res, 200, [...new Set(kids.map((k) => k.split("/")[0]))].map((name) => ({ name, type: kids.includes(name) ? "file" : "dir" })));
+        return send(res, 200, [...new Set(kids.map((k) => k.split("/")[0]))].map((name) => (kids.includes(name) ? { name, type: "file", sha: blobSha(files.get(`${p}/${name}`)) } : { name, type: "dir" })));
       }
       if (kind === "contents" && req.method === "PUT") {
         const b = JSON.parse(await body(req));

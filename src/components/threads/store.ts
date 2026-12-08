@@ -66,8 +66,10 @@ export async function send(thread: Conversation, text: string, voice = false) {
   const { id } = thread;
   const key = nextKey++;
   const now = () => new Date().toISOString();
-  if (!live.some((t) => t.id === id)) {
-    live = [{ ...thread, messages: thread.messages.map((m) => ({ ...m })), streaming: false, voice: false }, ...live];
+  const cur = live.find((t) => t.id === id);
+  // An answered live copy can be older than the thread shown (Felix rewrote a reply, see mergeThreads): start from the shown one.
+  if (!cur || (cur !== thread && cur.status === "answered")) {
+    live = [{ ...thread, messages: thread.messages.map((m) => ({ ...m })), streaming: false, voice: false }, ...live.filter((t) => t.id !== id)];
   }
   update(id, (t) => ({
     ...t,

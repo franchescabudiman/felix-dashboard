@@ -254,6 +254,18 @@ async function updateTurn(gh: GitHub, id: string, patch: Partial<Turn>) {
 
 const stripFront = (md: string) => md.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
 const readReply = (gh: GitHub, path: string, ms?: number) => gh.text(path, ms).then((t) => (t === null ? null : stripFront(t)));
+/** Reply text by blob sha: a reply is read from GitHub only when it is new or changed. shortcut: keeps the last 500, plenty for 150 shown. */
+const replyBySha = new Map<string, string>();
+async function replyAt(gh: GitHub, path: string, sha: string): Promise<string> {
+  const hit = replyBySha.get(sha);
+  if (hit !== undefined) return hit;
+  const f = await gh.file(path); // its own sha, so a reply changed since the listing is stored under the right key
+  if (!f) return "";
+  const text = stripFront(utf8(f.bin));
+  replyBySha.set(f.sha, text);
+  if (replyBySha.size > 500) replyBySha.delete(replyBySha.keys().next().value!);
+  return text;
+}
 /** How long the page may see an older copy of a thing Felix just pushed (a reply, a status line, the inbox). */
 const FRESH_MS = 2_000;
 
@@ -314,25 +326,28 @@ async function send(gh: GitHub, env: Env, body: Record<string, unknown>) {
 
 async function history(gh: GitHub, env: Env): Promise<Conversation[]> {
   const main = mainSession(env);
-  const [text, names] = await Promise.all([gh.text(INBOX, FRESH_MS), gh.list(REPLIES, FRESH_MS)]);
+  // Each call costs 2 GitHub reads (inbox, reply listing) plus one per new or changed reply: the listing gives every blob sha.
+  const [text, files] = await Promise.all([gh.text(INBOX, FRESH_MS), gh.listed(REPLIES, FRESH_MS)]);
   const turns = parseTurns(text ?? "");
-  const have = new Set(names.map((n) => `${REPLIES}/${n}`));
+  const shas = new Map(files.map((f) => [`${REPLIES}/${f.name}`, f.sha]));
   const convs = new Map<string, Turn[]>();
   for (const t of turns) convs.set(t.conversation, [...(convs.get(t.conversation) ?? []), t]);
   // shortcut: the newest 15 threads across all lanes (each costs reply reads); raise it or read per lane if a quiet lane drops off.
   const latest = [...convs.values()].sort((a, b) => Date.parse(b.at(-1)!.at) - Date.parse(a.at(-1)!.at)).slice(0, 15);
   return Promise.all(latest.map(async (ts) => {
     const messages: Conversation["messages"] = [];
+    let reply = ""; // the last turn's; an empty reply file still counts as waiting
     for (const t of ts.slice(-10)) {
       messages.push({ role: "user", text: t.text });
-      const reply = have.has(t.reply) ? await readReply(gh, t.reply).catch(() => null) /* gh.text reuses a found reply for 30 s, so an updated reply shows within one slow poll */ : null;
+      const sha = shas.get(t.reply);
+      reply = sha ? await replyAt(gh, t.reply, sha).catch(() => "") : "";
       if (reply) messages.push({ role: "felix", text: reply });
       else if (t.status === "failed") messages.push({ role: "felix", text: "Not sent: Felix was not started for this message." });
       else if (t.via === "routine") messages.push({ role: "felix", text: "No reply yet.", ...(t.session_url ? { href: t.session_url } : {}) }); // older turns
       else messages.push({ role: "felix", text: "Waiting for Felix. Felix answers at its next turn.", ...(main ? { href: main, linkText: "Open in Claude" } : {}) });
     }
     const first = ts[0], last = ts.at(-1)!;
-    const status = have.has(last.reply) || last.status === "failed" ? "answered" : "waiting";
+    const status = reply || last.status === "failed" ? "answered" : "waiting";
     return { id: first.conversation, title: first.conversation === ACTIONS_ID ? "Approvals and retries" : first.text.slice(0, 48), lane: first.lane, status, ...(status === "waiting" ? { waitingTurn: last.n } : {}), updated: last.at, messages };
   }));
 }

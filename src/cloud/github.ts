@@ -59,6 +59,13 @@ export function github(env: GhEnv) {
     return res;
   }
   const fail = (res: Response) => httpError(502, `GitHub answered ${res.status}.`);
+  const listed = (path: string, ms?: number) => cached(`l:${path}`, async () => {
+    const res = await call(`/contents/${enc(path)}?ref=${branch}`);
+    if (res.status === 404) return [] as { name: string; sha: string }[];
+    if (!res.ok) throw fail(res);
+    const j = await res.json();
+    return Array.isArray(j) ? (j as { name: string; type: string; sha: string }[]).filter((x) => x.type === "file").map(({ name, sha }) => ({ name, sha })) : [];
+  }, ms);
 
   return {
     branch,
@@ -92,14 +99,10 @@ export function github(env: GhEnv) {
       const j = (await res.json()) as { commit: { sha: string; committer?: { date?: string } } };
       return { commit: j.commit.sha, at: j.commit.committer?.date ?? new Date().toISOString() };
     },
+    /** Files in a folder with their blob shas ([] when missing). */
+    listed: (path: string, ms?: number) => listed(path, ms),
     /** File names in a folder ([] when missing). */
-    list: (path: string, ms?: number) => cached(`l:${path}`, async () => {
-      const res = await call(`/contents/${enc(path)}?ref=${branch}`);
-      if (res.status === 404) return [] as string[];
-      if (!res.ok) throw fail(res);
-      const j = await res.json();
-      return Array.isArray(j) ? (j as { name: string; type: string }[]).filter((x) => x.type === "file").map((x) => x.name) : [];
-    }, ms),
+    list: (path: string, ms?: number) => listed(path, ms).then((xs) => xs.map((x) => x.name)),
     /**
      * Commits on main since `since` (ISO) that touched `path`, newest first. Filtered by path because the repo makes
      * 25–60 commits a day; paged (100 each). shortcut: stops after 5 pages (500 commits to one file); raise if a file gets busier.

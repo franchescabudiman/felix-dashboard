@@ -182,7 +182,7 @@ const FAST_MS = 15 * 60_000;
  * Follows one turn until Felix's reply file exists (GitHub reads through the worker, never the model; only while the
  * page is visible, no time limit). Every 5 s it reads the turn's status file (scripts/inbox_status.py writes it): one
  * GitHub call. The reply is read every 15 s, or at once when the status says done or error, so a pushed reply shows
- * within seconds. That is about 960 GitHub calls an hour per waiting message per open page (limit 5000 an hour for the
+ * within seconds (after done, at the next 3 polls only; then the normal pace, so a done with no reply cannot read every 5 s). That is about 960 GitHub calls an hour per waiting message per open page (limit 5000 an hour for the
  * token); after 15 minutes it slows to a status read every 15 s and a reply read every 60 s (300 an hour). A page
  * follows at most 3 saved waiting threads (`toFollow`) plus its own sends. `how.woke`: true = Felix was woken,
  * false = only saved (`how.why` says why), undefined = sent earlier, so unknown.
@@ -201,13 +201,16 @@ async function* watchTurn(conversationId: string, n: number, sent: number, how: 
   };
   const q = `conversation=${encodeURIComponent(conversationId)}&n=${n}`;
   let progress: Progress | null = null;
+  let doneReads = 0;
   yield status(progress);
   for (let tick = 0; ; tick++) {
     const fast = Date.now() - sent < FAST_MS;
-    await sleep(fast ? 5_000 : 15_000, signal);
+    // A message sent earlier (reload, other device) shows its status at once; a fresh send has none yet.
+    if (tick || how.woke !== undefined) await sleep(fast ? 5_000 : 15_000, signal);
     if (document.visibilityState === "hidden") continue;
     progress = await getJson<{ status: Progress | null }>(`/api/cloud/chat/status?${q}`).then((r) => r.status, () => progress);
-    if (readReplyNow(progress, tick, fast)) {
+    if (readReplyNow(progress, tick, fast, doneReads)) {
+      if (progress?.state === "done") doneReads++;
       const { reply } = await getJson<{ reply: string | null }>(`/api/cloud/chat/reply?${q}`).catch(() => ({ reply: null }));
       if (reply) {
         emit("conversations");

@@ -300,7 +300,7 @@ test("a reply that was missing when first asked for shows within one poll after 
   }
 });
 
-test("an updated reply (\"on it\", then the answer) shows in the thread list within 30 s", async () => {
+test("an updated reply (\"on it\", then the answer) shows in the thread list within 2 s", async () => {
   await call("/chat/send", { body: { message: "Long job", conversationId: "cm2" } });
   fake.felixCommit("memory/inbox/replies/cm2-1.md", "On it.\n");
   const real = Date.now;
@@ -310,11 +310,48 @@ test("an updated reply (\"on it\", then the answer) shows in the thread list wit
     const poll = () => call("/chat/history", { keep: true }).then((r) => r.json.find((c: any) => c.id === "cm2").messages.at(-1).text);
     assert.equal(await poll(), "On it.");
     fake.felixCommit("memory/inbox/replies/cm2-1.md", "Done: booked.\n");
-    later = 31_000;
+    later = 2_100;
     assert.equal(await poll(), "Done: booked.");
   } finally {
     Date.now = real;
   }
+});
+
+test("history cost: replies are read once per version (by blob sha), not on every reload", async () => {
+  for (const c of ["hc1", "hc2", "hc3"]) {
+    await call("/chat/send", { body: { message: `ask ${c}`, conversationId: c } });
+    fake.felixCommit(`memory/inbox/replies/${c}-1.md`, `---\ntype: inbox-reply\n---\nAnswer ${c} ${Date.now()}\n`);
+  }
+  const real = Date.now;
+  let later = 0;
+  Date.now = () => real() + later; // one reload a minute, like the page: past every read cache
+  const reload = async () => {
+    const before = fake.requests.length;
+    const h = (await call("/chat/history", { keep: true })).json;
+    const asked = fake.requests.slice(before);
+    return { h, replies: asked.filter((r: string) => /\/contents\/memory\/inbox\/replies\/hc\d-1\.md$/.test(r)).length, all: asked.length };
+  };
+  try {
+    assert.equal((await reload()).replies, 3, "first load reads each reply once");
+    later = 61_000;
+    const again = await reload();
+    assert.deepEqual([again.replies, again.all], [0, 2], "a reload costs the inbox and the reply listing only");
+    fake.felixCommit("memory/inbox/replies/hc2-1.md", "Changed answer.\n");
+    later = 122_000;
+    const changed = await reload();
+    assert.equal(changed.replies, 1, "only the changed reply is read");
+    assert.equal(changed.h.find((c: any) => c.id === "hc2").messages.at(-1).text, "Changed answer.");
+  } finally {
+    Date.now = real;
+  }
+});
+
+test("an empty reply file (or only front matter) is still waiting in history", async () => {
+  await call("/chat/send", { body: { message: "Anything?", conversationId: "ce1" } });
+  fake.felixCommit("memory/inbox/replies/ce1-1.md", "---\ntype: inbox-reply\n---\n\n");
+  const h = (await call("/chat/history")).json.find((c: any) => c.id === "ce1");
+  assert.deepEqual([h.status, h.waitingTurn], ["waiting", 1]);
+  assert.match(h.messages.at(-1).text, /^Waiting for Felix/);
 });
 
 test("workflows: the generated list is served from the repo; a missing file says how to make it", async () => {

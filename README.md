@@ -22,9 +22,12 @@ reads the same kind of data either way. See `BRIEF.md` for the full plan and `do
   "No messages waiting" or the busiest waiting thread's line. Felix reports through `scripts/inbox_status.py` in the Felix repo,
   which pushes `memory/inbox/status/<turn id>.json`; the dashboard reads it through `GET /api/cloud/chat/status`. On the Mac
   the runner reports its own steps. Cost is per waiting message and per open page (each device counts): about 960 GitHub
-  reads an hour for the first 15 minutes, then 300 (limit 5000 an hour). A page follows at most 3 saved waiting threads
+  reads an hour for the first 15 minutes, then 300 (limit 5000 an hour). After Felix says done, the reply is read at the
+  next 3 polls, then at that normal pace. A page follows at most 3 saved waiting threads
   (the newest, under 3 hours old) plus its own sends; the others show as waiting without polling until one ahead of them
-  is answered. Nothing is read while the page is hidden.
+  is answered. The thread list itself reloads once a minute (and when you come back to the page or a reply lands): 2 GitHub reads (the inbox and the reply folder listing,
+  which carries each file's sha) plus one per new or changed reply, about 120 an hour per open page; an unchanged reply
+  is never read again, and a changed one shows at the next reload. Nothing is read while the page is hidden.
 - **Live data:** every panel shows Felix's real data. A panel with nothing yet says why in one line. Demo data only
   appears if you switch it on in Settings.
 - **Manual work:** when cloud Felix needs your Mac (an app, a logged-in browser), it shows on the Workflow page as "Manual work ·

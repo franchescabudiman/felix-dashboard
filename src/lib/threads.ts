@@ -4,10 +4,22 @@ import { newestFirst } from "./time.ts";
 /** Same-time threads keep the order they came in. */
 const keep = () => 0;
 
-/** Saved threads plus the ones live on this page, newest first. A live copy replaces its saved one: it has the in-flight reply. */
+/**
+ * Saved threads plus the ones live on this page, newest first. A live copy replaces its saved one (it has the in-flight
+ * reply), unless the live copy is answered and the saved one has a different answer to the same last message: Felix
+ * rewrote that reply (an "on it", then the answer).
+ */
 export function mergeThreads<T extends Conversation>(past: readonly Conversation[], live: readonly T[]): (T | Conversation)[] {
+  const saved = new Map(past.map((c) => [c.id, c]));
+  const pick = (l: T): T | Conversation => {
+    const p = saved.get(l.id);
+    const [ask, said] = l.messages.slice(-2);
+    const rewritten = p?.status === "answered" && l.status === "answered" && !(said as { error?: boolean } | undefined)?.error && ask?.role === "user"
+      && p.messages.at(-2)?.text === ask.text && p.messages.at(-1)?.role === "felix" && p.messages.at(-1)?.text !== said.text;
+    return rewritten ? p : l;
+  };
   const ids = new Set(live.map((c) => c.id));
-  return newestFirst<T | Conversation>([...live, ...past.filter((c) => !ids.has(c.id))], (c) => c.updated, keep);
+  return newestFirst<T | Conversation>([...live.map(pick), ...past.filter((c) => !ids.has(c.id))], (c) => c.updated, keep);
 }
 
 /** Lanes that have threads, in the fixed lane order: only these get a filter tab. */
@@ -107,12 +119,16 @@ export function felixNow(
   return lines.length ? { phase: lines[0].phase, label: lines[0].label, count: lines.length } : { phase: "idle", label: "Idle", count: 0 };
 }
 
+/** Reply reads at every poll after Felix says done; then the normal pace, so a done with no reply file does not read forever. */
+export const DONE_READS = 3;
+
 /**
  * After a status read: read the reply file too? Every 3rd poll (15 s) while fast, every 4th poll (60 s) when slow, and at
- * once when Felix says done or error, so a pushed reply still shows within seconds (see watchTurn for the cost).
+ * once when Felix says done (the first `DONE_READS` polls after it; `doneReads` = how many were made) or error, so a pushed
+ * reply still shows within seconds (see watchTurn for the cost).
  */
-export const readReplyNow = (p: Progress | null, tick: number, fast: boolean) =>
-  p?.state === "done" || p?.state === "error" || tick % (fast ? 3 : 4) === (fast ? 2 : 3);
+export const readReplyNow = (p: Progress | null, tick: number, fast: boolean, doneReads = 0) =>
+  (p?.state === "done" && doneReads < DONE_READS) || p?.state === "error" || tick % (fast ? 3 : 4) === (fast ? 2 : 3);
 
 /** Saved threads still waiting that are older than this are not followed: they would poll for nothing. */
 export const RESUME_MS = 3 * 3_600_000;
