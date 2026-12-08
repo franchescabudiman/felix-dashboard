@@ -300,6 +300,23 @@ test("a reply that was missing when first asked for shows within one poll after 
   }
 });
 
+test("an updated reply (\"on it\", then the answer) shows in the thread list within 30 s", async () => {
+  await call("/chat/send", { body: { message: "Long job", conversationId: "cm2" } });
+  fake.felixCommit("memory/inbox/replies/cm2-1.md", "On it.\n");
+  const real = Date.now;
+  let later = 0;
+  Date.now = () => real() + later;
+  try {
+    const poll = () => call("/chat/history", { keep: true }).then((r) => r.json.find((c: any) => c.id === "cm2").messages.at(-1).text);
+    assert.equal(await poll(), "On it.");
+    fake.felixCommit("memory/inbox/replies/cm2-1.md", "Done: booked.\n");
+    later = 31_000;
+    assert.equal(await poll(), "Done: booked.");
+  } finally {
+    Date.now = real;
+  }
+});
+
 test("workflows: the generated list is served from the repo; a missing file says how to make it", async () => {
   assert.equal((await call("/workflows")).status, 404);
   fake.felixCommit("outputs/dashboard/workflows.json", JSON.stringify({ items: [], errors: [] }));

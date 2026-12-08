@@ -5,7 +5,7 @@ import {
   toManual, toSchedule, upcoming, type Block, type Decision, type Origin, type Raw, type Snapshot,
 } from "../server/parse.ts";
 import { FLOWCHART, buildFeed, darkHtml, isLoopNotePath, setReview } from "../server/loop-notes.ts";
-import { cached, github, toBin, utf8, type GhEnv, type GitHub } from "./github.ts";
+import { github, toBin, utf8, type GhEnv, type GitHub } from "./github.ts";
 import { newestFirst } from "../lib/time.ts";
 
 /**
@@ -325,7 +325,7 @@ async function history(gh: GitHub, env: Env): Promise<Conversation[]> {
     const messages: Conversation["messages"] = [];
     for (const t of ts.slice(-10)) {
       messages.push({ role: "user", text: t.text });
-      const reply = have.has(t.reply) ? await cached(`r:${t.reply}`, () => readReply(gh, t.reply), 600_000).catch(() => null) : null;
+      const reply = have.has(t.reply) ? await readReply(gh, t.reply).catch(() => null) /* gh.text reuses a found reply for 30 s, so an updated reply shows within one slow poll */ : null;
       if (reply) messages.push({ role: "felix", text: reply });
       else if (t.status === "failed") messages.push({ role: "felix", text: "Not sent: Felix was not started for this message." });
       else if (t.via === "routine") messages.push({ role: "felix", text: "No reply yet.", ...(t.session_url ? { href: t.session_url } : {}) }); // older turns
