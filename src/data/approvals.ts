@@ -40,6 +40,19 @@ const mockItems: Approval[] = [
       recommendation: "Approve. Totals match bookings.csv (38 rows) and the Swify rates. Reviewer found nothing wrong.",
     },
   },
+  {
+    id: "ads-dec-2026",
+    title: "Start the December Instagram promo ($150)",
+    project: "swify",
+    summary: "$150 ad spend · drafted by Felix",
+    details: "3 posts · $150 total",
+    amount: 150,
+    currency: "USD",
+    draftedBy: "Felix",
+    created: new Date(Date.now() - 25 * 60_000).toISOString(),
+    status: "pending",
+    action: "Start a $150 Instagram promo for Swify.",
+  },
 ];
 
 let mockManual: ManualWork[] = [

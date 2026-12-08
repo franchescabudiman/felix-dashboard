@@ -218,7 +218,7 @@ export function Home() {
       <Hero />
 
       {/* The switchyard: only here while something is running or waiting on her. Top-left on wide screens, above the chat on narrow ones. */}
-      <div className="z-10 mt-3 flex flex-col gap-3 empty:hidden lg:absolute lg:left-8 lg:top-1 lg:mt-0 lg:w-[290px]">
+      <div className="z-10 mt-3 flex flex-col gap-3 empty:hidden xl:absolute xl:left-8 xl:top-1 xl:mt-0 xl:w-[260px]">
         <SubagentsCard />
         <ActionNeededCard />
       </div>

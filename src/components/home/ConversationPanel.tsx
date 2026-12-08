@@ -51,7 +51,7 @@ export function ConversationPanel({ open, view, lane, messages, streaming, onVie
 
   useEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) el.scrollTop = view === "chat" ? el.scrollHeight : 0; // chat follows the newest line; history starts at the top
   }, [messages, view, open]);
 
   return (

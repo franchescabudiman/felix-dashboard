@@ -299,7 +299,7 @@ function Workflows() {
       {data && (
         <div role="table" aria-label="Workflows">
           <div role="row" className={`hidden gap-x-4 border-b border-line pb-2 md:grid ${COLS}`}>
-            {["Name", "Kind", "Trigger", "What it does", "Last · next run", "On"].map((h) => <span key={h} role="columnheader" className={head}>{h}</span>)}
+            {["Name", "Kind", "Trigger", "What it does", "Last and next run", "On"].map((h) => <span key={h} role="columnheader" className={head}>{h}</span>)}
           </div>
           {data.items.map((w) => (
             <div key={w.id} role="row" className={`grid gap-x-4 gap-y-1 border-b border-line py-2.5 text-[13px] last:border-b-0 md:items-baseline ${COLS}`}>
@@ -313,8 +313,13 @@ function Workflows() {
                 {w.detail && <span className="block truncate text-[11.5px] text-ink-3" title={w.detail}>{w.detail}</span>}
               </span>
               <span role="cell" className="min-w-0 text-ink-2 md:truncate" title={w.does}>{w.does}</span>
-              <span role="cell" className="tabular text-[12px] text-ink-3">
-                <span className="md:hidden">last · next </span>{when(w.lastRun)} · {when(w.nextRun)}
+              <span role="cell" className={`tabular text-[12px] text-ink-3 ${w.lastRun || w.nextRun ? "" : "hidden md:block"}`}>
+                {w.lastRun || w.nextRun ? (
+                  <>
+                    {w.lastRun && <span className="block">last {when(w.lastRun)}</span>}
+                    {w.nextRun && <span className="block">next {when(w.nextRun)}</span>}
+                  </>
+                ) : "—"}
               </span>
               <span role="cell" className="flex items-center gap-1.5 text-[12px] text-ink-3">
                 <span role="img" aria-label={w.enabled === null ? "no on/off switch" : w.enabled ? "on" : "off"} className={`h-2 w-2 rounded-full ${w.enabled ? "bg-st-ok" : "bg-st-done"} ${w.enabled === null ? "opacity-30" : ""}`} />
