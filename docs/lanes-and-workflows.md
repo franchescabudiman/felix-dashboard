@@ -1,7 +1,7 @@
 # Lanes (threads) and the Workflow page
 
 ## Lanes
-Home is where Franchesca talks to Felix. Every conversation is a thread, and every thread belongs to one lane (a Claude session working one area):
+Franchesca talks to Felix from Home (one input under the orb) and the Threads page (`/threads`). Every conversation is a thread, and every thread belongs to one lane (a Claude session working one area):
 
 | `lane` value | Shown as | Meaning |
 |---|---|---|
@@ -10,7 +10,9 @@ Home is where Franchesca talks to Felix. Every conversation is a thread, and eve
 | `local` | FELIX local | Work for Felix on the Mac. |
 | `routine` | Routines | Loop and routine reports (not offered for new messages). A turn with `via: routine` and no `lane:` line is in this lane. |
 
-A new message picks a lane (default Felix). A reply in an open thread stays in that thread's lane: the picker locks and reads "Replying in <lane>". The open thread's header names its lane (for example "Swify"). In History, threads are grouped by lane, and a lane gets a filter tab only when it has threads.
+A new message picks a lane (default Felix), on Home or under New thread. Sending from Home starts the thread and opens it on the Threads page (`/threads?t=<id>`); the orb is never covered by chat. A reply in an open thread stays in that thread's lane: the picker locks and reads "Replying in <lane>". The open thread's header names its lane (for example "Swify").
+
+The Threads page: on the left, threads grouped by lane (the lane with the latest activity first), each row with title, last line, last activity, state (waiting, answered, failed) and an unread dot; a lane gets a filter tab only when there are two or more lanes. On the right, the open thread: her messages on the right, Felix's replies as rendered markdown (through `toHtml()`), "Felix is on it" or the waiting line while a reply is due, and the reply box. On a phone the list is the page and a thread opens full screen with a back button. Unread is per device (`felix.threads.seen.v1` in localStorage; on a first visit everything already there counts as read). A message typed in "Approvals and retries" starts a new Felix thread. Sends live in `src/components/threads/store.ts`, one slot per thread, so a reply keeps arriving while she moves between pages; the list logic is in `src/lib/threads.ts` with tests in `test/threads.test.ts`.
 
 ### Inbox turn format (`memory/inbox/chat.md`)
 Each ```turn block may have one extra line, `lane: swify`. A missing line means `felix` (or `routine` on a `via: routine` turn), so older turns are unchanged, and the dashboard never writes the default lane. Every turn of a conversation has the lane of its first turn (the worker copies it). The wake-up call still names only the turn id.

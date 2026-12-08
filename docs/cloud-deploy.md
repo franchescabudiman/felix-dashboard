@@ -96,7 +96,7 @@ The link is fetched by the site's server part every 10 minutes at most and never
 
 A message you send in the cloud dashboard is saved to Felix's inbox in the repo (`memory/inbox/chat.md`). The one
 main Felix you already talk to answers it and writes its answer to `memory/inbox/replies/<conversation>-<n>.md`; the
-dashboard shows that answer in the same panel (and in History).
+dashboard shows that answer in the same thread on the Threads page.
 
 **Instant answers (recommended): wake Felix when you send.** Felix has a routine bound to its main session,
 "Dashboard → Felix (wake on message)" (`trig_01RuX24NJgid4TgNCg5hvZQD`). When the dashboard has its API token, each
