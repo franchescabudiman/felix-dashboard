@@ -9,10 +9,11 @@ interface Props {
   /** Hidden when undefined (voice is demo-only until Phase 4). */
   onMic?: () => void;
   /** ArrowUp on an empty box: open past conversations. */
-  onHistory: () => void;
+  onHistory?: () => void;
+  placeholder?: string;
 }
 
-export const InputBar = forwardRef<HTMLInputElement, Props>(function InputBar({ busy, listening, onSend, onMic, onHistory }, ref) {
+export const InputBar = forwardRef<HTMLInputElement, Props>(function InputBar({ busy, listening, onSend, onMic, onHistory, placeholder = "Ask anything…" }, ref) {
   const [text, setText] = useState("");
 
   const submit = (e?: FormEvent) => {
@@ -23,7 +24,7 @@ export const InputBar = forwardRef<HTMLInputElement, Props>(function InputBar({ 
     setText("");
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowUp" && !text) {
+    if (e.key === "ArrowUp" && !text && onHistory) {
       e.preventDefault();
       onHistory();
     }
@@ -39,7 +40,7 @@ export const InputBar = forwardRef<HTMLInputElement, Props>(function InputBar({ 
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKey}
-        placeholder={listening ? "Listening…" : "Ask anything…"}
+        placeholder={listening ? "Listening…" : placeholder}
         aria-label="Ask Felix"
         autoComplete="off"
         spellCheck={false}
