@@ -181,7 +181,7 @@ async function decide(gh: GitHub, body: Record<string, unknown>) {
 /**
  * memory/inbox/chat.md holds one ```turn block per message:
  *   id (<conversation>-<n>), conversation, n, at, via (note; older turns may say routine), status (noted),
- *   lane (felix | swify | local | routine; missing means felix; every turn of a conversation has the first turn's lane),
+ *   lane (felix | swify | local | routine; missing means felix, or routine on a via: routine turn; every turn of a conversation has the first turn's lane),
  *   woke (when the main lane was poked to answer now), reply (memory/inbox/replies/<id>.md), text (JSON string)
  * The main-lane Felix answers each "noted" turn by writing its reply file: at its next turn, or at once when woken.
  */
@@ -199,13 +199,15 @@ Messages Franchesca sent from the F.E.L.I.X. dashboard. Written by the dashboard
 `;
 const KEEP_TURNS = 200;
 
+/** A turn with no `lane:` line: routine reports (via: routine) are the Routines lane, everything else Felix's. */
+const defaultLane = (via?: string): Lane => (via === "routine" ? "routine" : "felix");
 // The default lane is left out, so turns written before lanes existed stay byte for byte the same.
-const turnText = (t: Turn) => ["```turn", ...Object.entries(t).filter(([k, v]) => v !== undefined && v !== "" && !(k === "lane" && v === "felix")).map(([k, v]) => `${k}: ${k === "text" ? JSON.stringify(v) : v}`), "```"].join("\n");
+const turnText = (t: Turn) => ["```turn", ...Object.entries(t).filter(([k, v]) => v !== undefined && v !== "" && !(k === "lane" && v === defaultLane(t.via))).map(([k, v]) => `${k}: ${k === "text" ? JSON.stringify(v) : v}`), "```"].join("\n");
 
 export function parseTurns(text: string): Turn[] {
   return parseBlocks(text, "turn").flatMap(({ fields: f }) =>
     CONV_RE.test(f.conversation ?? "") && /^\d+$/.test(f.n ?? "")
-      ? [{ id: f.id, conversation: f.conversation, n: Number(f.n), at: f.at, lane: laneOf(f.lane), via: f.via === "routine" ? "routine" : "note", status: f.status, session_url: f.session_url || undefined, woke: f.woke || undefined, reply: f.reply, text: f.text ?? "" } as Turn]
+      ? [{ id: f.id, conversation: f.conversation, n: Number(f.n), at: f.at, lane: f.lane ? laneOf(f.lane) : defaultLane(f.via), via: f.via === "routine" ? "routine" : "note", status: f.status, session_url: f.session_url || undefined, woke: f.woke || undefined, reply: f.reply, text: f.text ?? "" } as Turn]
       : []);
 }
 

@@ -73,7 +73,7 @@ export function ConversationPanel({ open, view, lane, messages, streaming, onVie
             <ChevronLeft width={15} height={15} aria-hidden /> Back
           </button>
         ) : (
-          <span className="font-mono text-[11.5px] text-ink-3">{streaming ? `${LANE_LABEL[lane].toLowerCase()} · replying` : LANE_LABEL[lane].toLowerCase()}</span>
+          <span className="font-mono text-[11.5px] text-ink-3">{streaming ? `${LANE_LABEL[lane]} · replying` : LANE_LABEL[lane]}</span>
         )}
         <div className="flex items-center gap-1">
           <button type="button" onClick={onNew} className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
@@ -120,9 +120,11 @@ export function ConversationPanel({ open, view, lane, messages, streaming, onVie
 }
 
 /** Threads newest first, grouped by lane (the lane with the latest activity first); the chips narrow to one lane. */
-function Threads({ past, only, onOnly, onPick }: { past: Conversation[]; only: Lane | "all"; onOnly: (l: Lane | "all") => void; onPick: (c: Conversation) => void }) {
+function Threads({ past, only: picked, onOnly, onPick }: { past: Conversation[]; only: Lane | "all"; onOnly: (l: Lane | "all") => void; onPick: (c: Conversation) => void }) {
   const at = (c: Conversation) => Date.parse(c.updated) || 0;
+  // Only lanes that have threads get a tab; a picked lane that has emptied falls back to All.
   const present = LANES.filter((l) => past.some((c) => laneOf(c.lane) === l));
+  const only = picked === "all" || present.includes(picked) ? picked : "all";
   // Same-time threads keep the order they came in.
   const keep = () => 0;
   const shown = newestFirst(

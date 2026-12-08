@@ -1,4 +1,5 @@
 "use client";
+import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toHtml } from "@/components/knowledge/note-html";
 import { OptionList, SavedText, willDo } from "@/components/home/Cards";
@@ -365,6 +366,7 @@ export default function WorkflowPage() {
   const { data: log } = useSource(() => (current ? activity.forTask(current.id) : Promise.resolve([])), "activity", current?.id);
   const running = list.filter((t) => t.status === "running").length;
   const queued = list.filter((t) => t.status === "queued").length;
+  const waiting = (pending?.filter((a) => !a.saved).length ?? 0) + (manual?.filter((m) => m.status === "waiting").length ?? 0);
 
   return (
     <div className="mx-auto w-full max-w-[1143px] flex-1 px-[18px] pb-8 pt-3 md:px-10">
@@ -373,21 +375,35 @@ export default function WorkflowPage() {
       {noticeText && <p role="status" className="mt-3 text-[13px] text-accent-text">{noticeText}</p>}
 
       <div className="mt-5 flex flex-col gap-[17px]">
-        {pending?.map((a) => <ApprovalBanner key={a.id} a={a} onSent={setNotice} />)}
-        {manual?.map((m) => <ManualBanner key={m.id} m={m} onMac={onMac} onSent={setNotice} />)}
-        {manualList?.checked && (
-            <p className="-mt-2 flex flex-wrap items-baseline gap-x-3 text-[12px] text-ink-3">
-              <span role={manualList.checked.error ? "alert" : undefined}>
-                {manualList.checked.error
-                  ? `Couldn't check GitHub for new work: ${manualList.checked.error} Showing the copy on this Mac.`
-                  : `Manual work checked on GitHub at ${formatClock(new Date(manualList.checked.at))}.`}
-              </span>
-              <button type="button" disabled={checking} onClick={check} className="text-accent-text hover:underline disabled:text-ink-3 disabled:no-underline">
-                {checking ? "Checking…" : "Check for new work"}
-              </button>
-            </p>
-          )}
         <Workflows />
+        {(!!pending?.length || !!manual?.length || !!manualList?.checked) && (
+          // Collapsed so the table comes first; the count says if anything waits. Links to #approvals (Home's Review,
+          // the bell) open it once and scroll to it.
+          <details id="approvals" className="group" ref={(el) => {
+            if (el && location.hash === "#approvals" && !el.dataset.opened) { el.dataset.opened = "1"; el.open = true; el.scrollIntoView(); }
+          }}>
+            <summary className="flex h-11 cursor-pointer list-none items-center justify-between rounded-xl border border-line bg-card px-[18px] text-[13px] transition-colors hover:bg-hover [&::-webkit-details-marker]:hidden">
+              <span>Approvals and manual work <span className="text-ink-3">· {waiting ? `${waiting} waiting on you` : "nothing waiting"}</span></span>
+              <ChevronDown width={15} height={15} aria-hidden className="text-ink-3 transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="mt-3 flex flex-col gap-[17px]">
+              {pending?.map((a) => <ApprovalBanner key={a.id} a={a} onSent={setNotice} />)}
+              {manual?.map((m) => <ManualBanner key={m.id} m={m} onMac={onMac} onSent={setNotice} />)}
+              {manualList?.checked && (
+                <p className="-mt-2 flex flex-wrap items-baseline gap-x-3 text-[12px] text-ink-3">
+                  <span role={manualList.checked.error ? "alert" : undefined}>
+                    {manualList.checked.error
+                      ? `Couldn't check GitHub for new work: ${manualList.checked.error} Showing the copy on this Mac.`
+                      : `Manual work checked on GitHub at ${formatClock(new Date(manualList.checked.at))}.`}
+                  </span>
+                  <button type="button" disabled={checking} onClick={check} className="text-accent-text hover:underline disabled:text-ink-3 disabled:no-underline">
+                    {checking ? "Checking…" : "Check for new work"}
+                  </button>
+                </p>
+              )}
+            </div>
+          </details>
+        )}
         <div className="grid gap-[17px] md:grid-cols-[minmax(0,1fr)_450px]">
         <div className="flex min-w-0 flex-col gap-[17px]">
           <section className="rounded-xl border border-line bg-card p-[18px]">

@@ -127,7 +127,7 @@ export function ActionNeededCard() {
             ) : !top.sending && !top.saved && (
               <button type="button" onClick={() => setConfirming(true)} className={PRIMARY}>Approve</button>
             )}
-            <Link href="/workflow" className="grid h-[30px] place-items-center rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">
+            <Link href="/workflow#approvals" className="grid h-[30px] place-items-center rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">
               Review
             </Link>
           </div>

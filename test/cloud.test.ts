@@ -242,6 +242,15 @@ test("lanes: a new thread carries its lane, a follow-up stays in it, old turns a
   assert.equal((await call("/chat/history")).json.find((c: any) => c.id === "cl1").status, "answered");
 });
 
+test("lanes: a via: routine turn with no lane line is in the Routines lane and is rewritten without one", async () => {
+  const routine = '```turn\nid: cr1-1\nconversation: cr1\nn: 1\nat: 2026-12-08T05:00:00.000Z\nvia: routine\nstatus: noted\nreply: memory/inbox/replies/cr1-1.md\ntext: "Loop report"\n```';
+  fake.felixCommit(INBOX, `# Dashboard inbox\n\n${routine}\n`);
+  assert.equal(parseTurns(fake.file(INBOX))[0].lane, "routine");
+  await call("/chat/send", { body: { message: "next", conversationId: "cr2" } });
+  assert.ok(fake.file(INBOX).includes(routine), "the routine turn is unchanged, no lane line added");
+  assert.equal((await call("/chat/history")).json.find((c: any) => c.id === "cr1").lane, "routine");
+});
+
 test("workflows: the generated list is served from the repo; a missing file says how to make it", async () => {
   assert.equal((await call("/workflows")).status, 404);
   fake.felixCommit("outputs/dashboard/workflows.json", JSON.stringify({ items: [], errors: [] }));
