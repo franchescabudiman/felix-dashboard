@@ -264,6 +264,8 @@ test("cloud read cache: never hands a read still in flight to another caller; ke
   assert.equal(calls, 2);
   await assert.rejects(cached("bad", () => Promise.reject(new Error("GitHub answered 500."))), /500/);
   assert.equal(await cached("bad", async () => "ok"), "ok", "a failed read is not cached");
+  assert.equal(await cached("gone", async () => null), null);
+  assert.equal(await cached("gone", async () => "now here"), "now here", "a missing file (null) is not cached");
   const before = cached("w", slow);
   clearCache(); // a write lands while that read is still running
   await before;

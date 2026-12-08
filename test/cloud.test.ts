@@ -49,7 +49,7 @@ beforeEach(() => {
   clearCache();
 });
 
-async function call(route: string, o: { body?: unknown; env?: object; headers?: Record<string, string>; method?: string; raw?: string } = {}) {
+async function call(route: string, o: { body?: unknown; env?: object; headers?: Record<string, string>; method?: string; raw?: string; keep?: boolean } = {}) {
   const post = o.body !== undefined || o.raw !== undefined;
   const req = new Request(`${SITE}/api/cloud${route}`, {
     method: o.method ?? (post ? "POST" : "GET"),
@@ -59,7 +59,7 @@ async function call(route: string, o: { body?: unknown; env?: object; headers?: 
   const res = await handleApi(req, fake.env(o.env));
   const text = await res.text();
   bodies.push(text);
-  clearCache(); // each call sees the repo as it is now, like a fresh request after the cache expires
+  if (!o.keep) clearCache(); // each call sees the repo as it is now, like a fresh request after the cache expires
   return { status: res.status, json: JSON.parse(text) };
 }
 
@@ -278,6 +278,26 @@ test("lanes: a via: routine turn with no lane line is in the Routines lane and i
   await call("/chat/send", { body: { message: "next", conversationId: "cr2" } });
   assert.ok(fake.file(INBOX).includes(routine), "the routine turn is unchanged, no lane line added");
   assert.equal((await call("/chat/history")).json.find((c: any) => c.id === "cr1").lane, "routine");
+});
+
+test("a reply that was missing when first asked for shows within one poll after Felix pushes it (a missing file is never cached)", async () => {
+  await call("/chat/send", { body: { message: "Any news?", conversationId: "cm1" } });
+  const real = Date.now;
+  let later = 0;
+  Date.now = () => real() + later; // the page polls every few seconds; the worker's cache is time-based
+  try {
+    const poll = () => call("/chat/history", { keep: true }).then((r) => r.json.find((c: any) => c.id === "cm1"));
+    assert.equal((await call("/chat/reply?conversation=cm1&n=1", { keep: true })).json.reply, null, "no reply file yet");
+    assert.equal((await poll()).status, "waiting");
+    fake.felixCommit("memory/inbox/replies/cm1-1.md", "---\ntype: inbox-reply\n---\nAll done.\n");
+    later = 3_000; // past the 2 s freshness window, far inside the old 30 s and 600 s windows
+    const h = await poll();
+    assert.equal(h.status, "answered");
+    assert.equal(h.messages.at(-1).text, "All done.", "not 'Waiting for Felix' under an answered thread");
+    assert.equal((await call("/chat/reply?conversation=cm1&n=1", { keep: true })).json.reply, "All done.");
+  } finally {
+    Date.now = real;
+  }
 });
 
 test("workflows: the generated list is served from the repo; a missing file says how to make it", async () => {

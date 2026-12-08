@@ -24,7 +24,8 @@ export async function cached<T>(key: string, fn: () => Promise<T>, ms = CACHE_MS
   if (hit && Date.now() - hit.at < ms) return hit.v as T;
   const g = gen;
   const v = await fn();
-  if (g === gen) cache.set(key, { at: Date.now(), v });
+  // A missing file (null) is never stored: Felix pushes replies and status files, and a stored "missing" hid them for 30 s to 10 min.
+  if (g === gen && v !== null) cache.set(key, { at: Date.now(), v });
   return v;
 }
 
