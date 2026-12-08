@@ -26,6 +26,7 @@ export function KnowledgePage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [flyTo, setFlyTo] = useState(0);
   const [filter, setFilter] = useState<Category | null>(null);
+  const [showHubs, setShowHubs] = useState(false);
   const [cluster, setCluster] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [reading, setReading] = useState(false);
@@ -107,11 +108,15 @@ export function KnowledgePage() {
             </button>
           );
         })}
+        <button type="button" aria-pressed={showHubs} onClick={() => setShowHubs((v) => !v)} title="Index, log and now notes link to almost everything, so they are hidden by default"
+          className={`ml-auto flex h-[26px] shrink-0 items-center rounded-full border px-3 text-[12px] transition-colors ${showHubs ? "border-line-strong bg-hover text-ink" : "border-line text-ink-2 hover:border-line-strong hover:text-ink"}`}>
+          Index &amp; logs
+        </button>
       </div>
 
       <div className="mt-3.5 flex min-h-0 flex-1 flex-col gap-3.5 md:flex-row">
         <div className="relative h-[56dvh] min-h-[320px] overflow-hidden rounded-xl border border-line bg-card md:h-auto md:flex-1">
-          {data && <GraphView data={data} selected={selected} focusGroup={cluster} filter={filter} flyTo={flyTo} onSelect={(id) => select(id)} />}
+          {data && <GraphView data={data} selected={selected} focusGroup={cluster} filter={filter} showHubs={showHubs} flyTo={flyTo} onSelect={(id) => select(id)} />}
           {!data && <p className="absolute inset-0 grid place-items-center px-6 text-center text-[13px] text-ink-3">{error ? "Knowledge is not connected yet. Run build-graph.py in the Felix folder, or turn on Demo data in Settings." : ""}</p>}
         </div>
 

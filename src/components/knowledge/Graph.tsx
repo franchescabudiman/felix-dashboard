@@ -13,10 +13,15 @@ export interface GraphProps {
   selected: string | null;
   focusGroup: string | null;
   filter: Category | null;
+  /** Show index, log and now notes too. */
+  showHubs: boolean;
   /** Bump to fly the camera to `selected`. */
   flyTo: number;
   onSelect: (id: string | null) => void;
 }
+
+/** Index, log and now notes link to almost everything and bury the map, so (as on the KG site) they are hidden until selected. */
+const HUB_KINDS = new Set(["index", "log", "working-memory"]);
 
 function rng(seed: number) {
   return () => {
@@ -27,10 +32,15 @@ function rng(seed: number) {
   };
 }
 
+/**
+ * Edge colour as rgba text, with the colour already multiplied by its opacity: @sigma/edge-curve's shader does not do that
+ * itself, so a plain rgba() edge draws opaque and washes the map out to white.
+ */
 const rgba = (hex: string, a: number) => {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+  const n = parseInt(hex.slice(1), 16), m = (c: number) => Math.round(c * a);
+  return `rgba(${m(n >> 16)},${m((n >> 8) & 255)},${m(n & 255)},${a})`;
 };
+const DIM = (a: number) => rgba("#3c3c42", a);
 
 /** Seeded start positions + ForceAtlas2, so the same graph always lays out the same way. */
 export function buildGraph(data: KnowledgeGraph) {
@@ -49,14 +59,15 @@ export function buildGraph(data: KnowledgeGraph) {
       color: n.isMe ? "#f4f1fa" : n.isProject ? "#8a5fd0" : base,
       borderColor: n.isProject ? base : undefined, type: n.isProject ? "border" : "circle",
       group: n.group ?? n.category, category: n.category, degree: d,
+      hub: HUB_KINDS.has(n.kind), zIndex: Math.min(size, 17) / 100, // small dots first, so hubs sit on top
     });
   });
   data.edges.forEach(([a, b]) => {
     if (!g.hasNode(a) || !g.hasNode(b) || g.hasEdge(a, b)) return;
     const same = g.getNodeAttribute(a, "group") === g.getNodeAttribute(b, "group");
     g.addEdge(a, b, {
-      weight: (same ? 6 : 0.3) * (Math.max(deg.get(a) ?? 0, deg.get(b) ?? 0) > 20 ? 0.3 : 1), size: 0.55, curvature: 0.2 + rand() * 0.15,
-      color: rgba(g.getNodeAttribute(a, "borderColor") ?? g.getNodeAttribute(a, "color"), 0.11),
+      weight: (same ? 6 : 0.3) * (Math.max(deg.get(a) ?? 0, deg.get(b) ?? 0) > 20 ? 0.3 : 1), size: 0.7, curvature: 0.2 + rand() * 0.15,
+      color: rgba(g.getNodeAttribute(a, "borderColor") ?? g.getNodeAttribute(a, "color"), 0.24),
       type: "curved",
     });
   });
@@ -64,15 +75,57 @@ export function buildGraph(data: KnowledgeGraph) {
   // shortcut: layout runs on the main thread (about 90 ms at 114 notes, 1.5 s at 1000, 3 s at 1500); move it to the FA2 web worker beyond about 2000 notes.
   forceAtlas2.assign(g, {
     iterations: n < 300 ? 500 : 250,
-    settings: { ...forceAtlas2.inferSettings(g), linLogMode: true, edgeWeightInfluence: 1, gravity: 0.35, scalingRatio: 24, slowDown: 2 },
+    settings: { ...forceAtlas2.inferSettings(g), linLogMode: true, edgeWeightInfluence: 1, gravity: 0.35, scalingRatio: 44, slowDown: 2 },
   });
   return g;
+}
+
+const LABEL_FONT = '"Inter Variable", Inter, system-ui, sans-serif';
+
+/**
+ * Names, as on the KG site: the focused note and its neighbours first, then the biggest dots (about 15; more as you zoom in). Each name tries right, left, below, above of its dot and is skipped when it would cover a dot or another name.
+ */
+function drawNames(sigma: Sigma, graph: Graph, focus: string | null, narrow: boolean) {
+  const ctx = sigma.getCanvases().labels.getContext("2d");
+  if (!ctx) return;
+  const { width: W, height: H } = sigma.getDimensions();
+  const ratio = window.devicePixelRatio || 1;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const dots: { id: string; x: number; y: number; r: number; pri: number }[] = [];
+  graph.forEachNode((id, a) => {
+    const d = sigma.getNodeDisplayData(id);
+    if (!d || d.hidden) return;
+    const { x, y } = sigma.graphToViewport(a as { x: number; y: number });
+    const r = sigma.scaleSize(d.size);
+    const lit = !!d.label;
+    const pri = id === focus ? 0 : focus && lit ? 1 : lit ? 3 : -1;
+    dots.push({ id, x, y, r, pri });
+  });
+  const cands = dots.filter((c) => c.pri >= 0).sort((a, b) => a.pri - b.pri || b.r - a.r);
+  const placed: number[][] = [];
+  const hit = (b: number[], c: number[]) => c[0] < b[2] + 3 && c[2] > b[0] - 3 && c[1] < b[3] && c[3] > b[1];
+  ctx.font = `12px ${LABEL_FONT}`; ctx.lineJoin = "round"; ctx.textAlign = "left"; ctx.lineWidth = 4;
+  // About 15 names at the fitted view, more as you zoom in (camera ratio falls).
+  const cap = focus ? 40 : Math.min(60, Math.round((narrow ? 8 : 15) / sigma.getCamera().ratio)), h = 15;
+  for (const c of cands) {
+    if (placed.length >= cap) break;
+    const t = graph.getNodeAttribute(c.id, "label") as string;
+    const w = ctx.measureText(t).width;
+    const spots = [[c.x + c.r + 4, c.y - h / 2], [c.x - c.r - 4 - w, c.y - h / 2], [c.x - w / 2, c.y + c.r + 3], [c.x - w / 2, c.y - c.r - 3 - h]].map((q) => [q[0], q[1], q[0] + w, q[1] + h]);
+    const b = spots.find((q) => q[0] >= 2 && q[2] <= W - 2 && q[1] >= 2 && q[3] <= H - 2 && !placed.some((o) => hit(q, o)) && !dots.some((o) => o.id !== c.id && hit(q, [o.x - o.r, o.y - o.r, o.x + o.r, o.y + o.r])));
+    if (!b) continue;
+    placed.push(b);
+    ctx.strokeStyle = "rgba(18,18,19,0.92)"; ctx.fillStyle = c.pri === 0 ? "#fff" : c.pri === 1 ? "#ededed" : "#b4b4bb";
+    ctx.strokeText(t, b[0], b[1] + 12.5); ctx.fillText(t, b[0], b[1] + 12.5);
+  }
 }
 
 export default function KnowledgeGraphView(p: GraphProps) {
   const box = useRef<HTMLDivElement>(null);
   const sigmaRef = useRef<Sigma | null>(null);
   const state = useRef(p);
+  const hov = useRef<string | null>(null);
   state.current = p;
   const t0 = useMemo(() => performance.now(), []);
 
@@ -82,6 +135,7 @@ export default function KnowledgeGraphView(p: GraphProps) {
     const graph = buildGraph(p.data);
     const layoutMs = performance.now() - tL;
     const narrow = box.current.clientWidth < 600; // fewer labels on a phone
+    const dsc = Math.min(1, Math.max(0.6, Math.min(box.current.clientWidth, box.current.clientHeight) / 640)); // smaller dots in a small box, so names fit
     const sigma = new Sigma(graph, box.current, {
       defaultEdgeType: "curved",
       edgeProgramClasses: { curved: EdgeCurveProgram },
@@ -94,53 +148,45 @@ export default function KnowledgeGraphView(p: GraphProps) {
           ],
         }),
       },
-      labelFont: '"Inter Variable", Inter, system-ui, sans-serif',
-      labelSize: 12, labelColor: { color: "#b4b4bb" },
-      labelRenderedSizeThreshold: narrow ? 14 : 10, labelDensity: narrow ? 0.25 : 0.6, labelGridCellSize: narrow ? 140 : 110,
-      zIndex: true, minCameraRatio: 0.05, maxCameraRatio: 8,
-      defaultDrawNodeLabel: (ctx, d, s) => {
-        if (!d.label) return;
-        ctx.font = `${s.labelWeight} ${s.labelSize}px ${s.labelFont}`;
-        ctx.lineWidth = 4; ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(18,18,19,0.9)";
-        // Put the label on the left of the node when it would run off the right edge.
-        const w = ctx.measureText(d.label).width;
-        const x = d.x + d.size + 4 + w > (box.current?.clientWidth ?? Infinity) - 6 ? d.x - d.size - 4 - w : d.x + d.size + 4;
-        ctx.strokeText(d.label, x, d.y + 4);
-        ctx.fillStyle = "#b4b4bb"; ctx.fillText(d.label, x, d.y + 4);
-      },
-      defaultDrawNodeHover: (ctx, d, s) => {
-        ctx.font = `${s.labelWeight} ${s.labelSize}px ${s.labelFont}`;
-        const w = ctx.measureText(d.label ?? "").width + 14;
-        ctx.fillStyle = "#161617"; ctx.strokeStyle = "#2a2a2c";
-        ctx.beginPath(); ctx.roundRect(d.x + d.size + 4, d.y - 11, w, 22, 6); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = "#ededed"; ctx.fillText(d.label ?? "", d.x + d.size + 11, d.y + 4);
+      labelFont: LABEL_FONT, labelSize: 12, renderLabels: false, // names are drawn by drawNames below: none sits on a dot or another name
+      zIndex: true, minCameraRatio: 0.05, maxCameraRatio: 8, stagePadding: narrow ? 16 : 30,
+      // Hovered and selected dots: redrawn on top with a white ring (projects keep their coloured rim).
+      defaultDrawNodeHover: (ctx, d) => {
+        ctx.beginPath(); ctx.arc(d.x, d.y, d.size, 0, 6.2832); ctx.fillStyle = d.borderColor && d.borderColor !== d.color ? d.borderColor : d.color; ctx.fill();
+        if (d.borderColor && d.borderColor !== d.color) { ctx.beginPath(); ctx.arc(d.x, d.y, d.size * 0.78, 0, 6.2832); ctx.fillStyle = d.color; ctx.fill(); }
+        ctx.beginPath(); ctx.arc(d.x, d.y, d.size + 1.5, 0, 6.2832); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
       },
       nodeReducer: (id, d) => {
         const s = state.current;
-        const out = { ...d };
-        const nb = (a: string) => a === s.selected || graph.hasEdge(a, s.selected ?? "") ;
+        const out = { ...d }; out.size *= dsc;
+        const f = s.selected ?? hov.current; // the note in focus: the selected one, else the one under the pointer
+        const nb = (a: string) => a === f || (!!f && graph.hasEdge(a, f));
         if (s.filter && d.category !== s.filter && id !== "me") out.hidden = true;
-        if (id === "me") out.forceLabel = true;
-        const active = s.selected ? nb(id) : s.focusGroup ? d.group === s.focusGroup : true;
+        if (d.hub && id !== s.selected && !s.showHubs) out.hidden = true;
+        const active = f ? nb(id) : s.focusGroup ? d.group === s.focusGroup : true;
         if (!active) { out.color = "#222226"; out.borderColor = "#222226"; out.label = ""; out.zIndex = 0; }
-        else if (id === s.selected) { out.color = PLUM; out.borderColor = PLUM; out.forceLabel = true; out.zIndex = 3; out.highlighted = true; }
-        else if (s.selected) { out.forceLabel = true; out.zIndex = 2; }
+        else if (id === f) { out.color = PLUM; out.borderColor = PLUM; out.zIndex = 3; out.highlighted = true; }
+        else if (f) out.zIndex = 2;
         return out;
       },
       edgeReducer: (e, d) => {
         const s = state.current;
-        if (s.selected) {
-          const on = graph.extremities(e).includes(s.selected);
-          return on ? { ...d, color: rgba(PLUM, 0.85), size: 1.4, zIndex: 2 } : { ...d, color: "rgba(60,60,66,0.05)" };
+        const [a, b] = graph.extremities(e);
+        const f = s.selected ?? hov.current;
+        if (f) {
+          if (a === f || b === f) return { ...d, color: rgba(PLUM, 0.85), size: 1.4, zIndex: 2 };
+          return graph.hasEdge(a, f) && graph.hasEdge(b, f) ? d : { ...d, color: DIM(0.06) };
         }
         if (s.focusGroup) {
-          const [a, b] = graph.extremities(e);
           const on = graph.getNodeAttribute(a, "group") === s.focusGroup && graph.getNodeAttribute(b, "group") === s.focusGroup;
-          return on ? { ...d, color: rgba(PLUM, 0.5), size: 1 } : { ...d, color: "rgba(60,60,66,0.08)" };
+          return on ? { ...d, color: rgba(PLUM, 0.5), size: 1 } : { ...d, color: DIM(0.08) };
         }
         return d;
       },
     });
+    sigma.on("afterRender", () => drawNames(sigma, graph, state.current.selected ?? hov.current, narrow));
+    sigma.on("enterNode", (e) => { hov.current = e.node; box.current!.style.cursor = "pointer"; sigma.refresh(); });
+    sigma.on("leaveNode", () => { hov.current = null; box.current!.style.cursor = ""; sigma.refresh(); });
     sigmaRef.current = sigma;
 
     // Click selects. Drag moves a node. shortcut: no touch drag of nodes (touch pans the map); add if she asks for it.
@@ -171,7 +217,7 @@ export default function KnowledgeGraphView(p: GraphProps) {
   }, [p.data, t0]);
 
   // Selection, filter or cluster changed: redraw with the reducers.
-  useEffect(() => { sigmaRef.current?.refresh(); }, [p.selected, p.focusGroup, p.filter]);
+  useEffect(() => { sigmaRef.current?.refresh(); }, [p.selected, p.focusGroup, p.filter, p.showHubs]);
 
   // Fly to the selected node (search jump) or to a cluster.
   useEffect(() => {
