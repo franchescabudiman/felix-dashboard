@@ -4,7 +4,7 @@
  */
 import ICAL from "ical.js";
 import { categoryOf } from "../data/kg-category.ts";
-import type { Approval, CalendarItem, KnowledgeGraph, Stats, Subagent, Task, ActivityEntry, Usage, UsageLimit } from "../data/types.ts";
+import type { Approval, CalendarItem, Progress, KnowledgeGraph, Stats, Subagent, Task, ActivityEntry, Usage, UsageLimit } from "../data/types.ts";
 import { parseSchedule, type ScheduleEntry } from "../data/schedule-spec.ts";
 
 /** Plain-English error carrying an HTTP status for the route to return. */
@@ -424,3 +424,14 @@ export function derive(events: FelixEvent[], now = new Date()): Derived {
 
 // ---- Schedules ----
 export const toSchedule = (e: ScheduleEntry) => ({ id: e.id, name: e.name, task: e.prompt, schedule: e.schedule, when: parseSchedule(e.schedule).when });
+
+/** A turn's status file (see Progress), or null when it is missing or not valid: a bad file just shows as "no status yet". */
+export function parseProgress(text: string | null): Progress | null {
+  try {
+    const j = JSON.parse(text ?? "");
+    if (!["started", "working", "done", "error"].includes(j.state) || !Number.isFinite(Date.parse(j.at))) return null;
+    return { state: j.state, step: typeof j.step === "string" ? j.step.replace(/\s+/g, " ").trim().slice(0, 120) : "", at: j.at };
+  } catch {
+    return null;
+  }
+}

@@ -9,7 +9,8 @@ import { InputBar } from "@/components/home/InputBar";
 import { LanePicker, LaneTag } from "@/components/home/lanes";
 import { formatAgo } from "@/lib/time";
 import { groupByLane, isUnread, lanesIn, markSeen, mergeThreads, preview, stateOf, type Seen } from "@/lib/threads";
-import { ACTIONS_CONVERSATION, newThreadId, send, useLiveThreads, type Msg } from "./store";
+import { FelixNow, Pending } from "./Pending";
+import { ACTIONS_CONVERSATION, newThreadId, resume, send, useLiveThreads, type Msg } from "./store";
 
 type Thread = Omit<Conversation, "messages"> & { messages: Msg[]; streaming?: boolean };
 
@@ -42,6 +43,7 @@ const SessionLink = ({ href, text = "Open session" }: { href: string; text?: str
   </a>
 );
 
+const RESUME_MS = 3 * 3_600_000;
 const STATE_STYLE = { waiting: "bg-st-wait", answered: "bg-st-done", failed: "bg-st-fail" } as const;
 
 export function ThreadsPage() {
@@ -55,6 +57,11 @@ export function ThreadsPage() {
   const [seen, markRead] = useSeen();
   const [lane, setLane] = useState<Lane>("felix");
   const input = useRef<HTMLInputElement>(null);
+
+  // A message still waiting for Felix (sent on another device, or before a reload) is followed like a fresh send, unless it is old: those would poll for nothing.
+  useEffect(() => {
+    for (const c of past ?? []) if (Date.now() - Date.parse(c.updated) < RESUME_MS) resume(c);
+  }, [past]);
 
   const open = openId && openId !== "new" ? all.find((c) => c.id === openId) : undefined;
   const go = (id: string | null) => router.push(id ? `/threads?t=${encodeURIComponent(id)}` : "/threads");
@@ -104,6 +111,7 @@ export function ThreadsPage() {
     <div className="mx-auto flex h-[calc(100dvh-56px-78px-env(safe-area-inset-bottom))] w-full max-w-[1400px] gap-5 px-[18px] pb-3 md:h-[calc(100dvh-56px)] md:px-7 md:pb-6">
       {/* Thread list. On a phone it is the whole page until a thread opens. */}
       <aside aria-label="Threads" className={`${showThread ? "hidden md:flex" : "flex"} min-h-0 w-full flex-col md:w-[300px] md:shrink-0 lg:w-[340px]`}>
+        <FelixNow threads={all} />
         <div className="flex items-center justify-between gap-2 pb-2.5">
           <span className="text-[12px] text-ink-3">
             {all.length ? `${all.length} ${all.length === 1 ? "thread" : "threads"}${waiting ? ` · ${waiting} waiting` : ""}` : ""}
@@ -231,10 +239,7 @@ function Stream({ thread, onRetry }: { thread: Thread; onRetry: (text: string) =
                 <div className={`max-w-[68ch] break-words text-[14.5px] leading-relaxed [&>*+p]:mt-2 [&>h3:first-child]:mt-0 ${m.error ? "text-st-fail" : "text-ink"}`}
                   dangerouslySetInnerHTML={{ __html: toHtml(m.text, "", () => false) }} />
               ) : (
-                <p className="flex items-start gap-2 text-[13.5px] leading-relaxed text-ink-2" role="status">
-                  <span aria-hidden className="mt-[7px] h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-st-run" />
-                  {m.status ?? "Felix is on it…"}
-                </p>
+                <Pending m={m} since={thread.updated} />
               )}
               {thread.streaming && i === thread.messages.length - 1 && m.text && (
                 <span aria-hidden className="mt-1 inline-block h-[14px] w-[2px] bg-accent-text" style={{ animation: "caret-blink 1s steps(1) infinite" }} />

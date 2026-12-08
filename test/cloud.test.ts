@@ -7,7 +7,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { verifyAccess } from "../src/cloud/access.ts";
 import { clearCache } from "../src/cloud/github.ts";
 import { handleApi, parseTurns } from "../src/cloud/worker.ts";
-import { setStatus } from "../src/server/parse.ts";
+import { parseProgress, setStatus } from "../src/server/parse.ts";
 // @ts-expect-error plain JS test stub
 import { AUD, EMAIL, ROUTINE_TOKEN, TOKEN, startFakeCloud } from "./fixtures/fake-cloud.mjs";
 import { FIXTURES } from "./helpers.ts";
@@ -223,6 +223,35 @@ test("chat without a routine: a note in the inbox, then Felix's reply file is sh
   assert.equal((await call("/chat/send", { body: { message: "x".repeat(4001), conversationId: "c1" } })).status, 413);
   assert.equal((await call("/chat/send", { body: { message: "hi", conversationId: "dashboard-actions" } })).status, 400);
   assert.equal((await call("/chat/reply?conversation=../x&n=1")).status, 400);
+});
+
+test("progress: the status file of a turn is read fresh; a missing or broken file is no status; ids are checked", async () => {
+  await call("/chat/send", { body: { message: "Plan my week", conversationId: "cp1" } });
+  assert.equal((await call("/chat/status?conversation=cp1&n=1")).json.status, null, "no file yet");
+  fake.felixCommit("memory/inbox/status/cp1-1.json", JSON.stringify({ state: "working", step: "  Reading\n memory ", at: "2026-12-08T10:00:00.000Z" }));
+  assert.deepEqual((await call("/chat/status?conversation=cp1&n=1")).json.status, { state: "working", step: "Reading memory", at: "2026-12-08T10:00:00.000Z" });
+  await new Promise((r) => setTimeout(r, 2100));
+  fake.felixCommit("memory/inbox/status/cp1-1.json", JSON.stringify({ state: "done", step: "", at: "2026-12-08T10:01:00.000Z" }));
+  assert.equal((await call("/chat/status?conversation=cp1&n=1")).json.status.state, "done", "a new status shows within 2 s");
+  for (const bad of ["not json", JSON.stringify({ state: "thinking", step: "x", at: "2026-12-08T10:00:00Z" }), JSON.stringify({ state: "done", step: "x", at: "yesterday" }), "null"]) {
+    fake.felixCommit("memory/inbox/status/cp1-1.json", bad);
+    await new Promise((r) => setTimeout(r, 2100));
+    assert.equal((await call("/chat/status?conversation=cp1&n=1")).json.status, null, bad);
+  }
+  assert.equal((await call("/chat/status?conversation=../x&n=1")).status, 400);
+  assert.equal((await call("/chat/status?conversation=cp1&n=x")).status, 400);
+  assert.equal(parseProgress(JSON.stringify({ state: "error", step: "x".repeat(300), at: "2026-12-08T10:00:00Z" }))!.step.length, 120);
+});
+
+test("progress: history names the turn still waiting for Felix, and none once it is answered", async () => {
+  await call("/chat/send", { body: { message: "one", conversationId: "cp2" } });
+  await call("/chat/send", { body: { message: "two", conversationId: "cp2" } });
+  assert.equal((await call("/chat/history")).json.find((c: any) => c.id === "cp2").waitingTurn, 2);
+  fake.felixCommit("memory/inbox/replies/cp2-1.md", "A1\n");
+  fake.felixCommit("memory/inbox/replies/cp2-2.md", "A2\n");
+  await new Promise((r) => setTimeout(r, 2100));
+  const h = (await call("/chat/history")).json.find((c: any) => c.id === "cp2");
+  assert.deepEqual([h.status, h.waitingTurn], ["answered", undefined]);
 });
 
 test("lanes: a new thread carries its lane, a follow-up stays in it, old turns are Felix's, bad lanes are refused", async () => {

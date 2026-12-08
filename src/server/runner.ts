@@ -18,7 +18,7 @@ export interface StoredConversation {
   sessionId?: string;
   messages: { role: "user" | "felix"; text: string }[];
 }
-export type Chunk = { t: "text"; v: string } | { t: "error"; v: string } | { t: "done" };
+export type Chunk = { t: "text"; v: string } | { t: "step"; v: string } | { t: "error"; v: string } | { t: "done" };
 
 const STORE = "conversations.json";
 const KEEP = 50;
@@ -93,7 +93,8 @@ export function claudeArgs(o: { resume?: string; model?: string }): string[] {
   return a;
 }
 
-export interface ParseState { text: string; sawDelta: boolean; sessionId?: string; error?: string }
+/** `step`: the tool the main agent is using now, for the progress line in Threads. */
+export interface ParseState { text: string; sawDelta: boolean; sessionId?: string; error?: string; step?: string }
 
 /** One stream-json line -> the reply text it adds (main agent only; subagent output has a parent_tool_use_id). */
 export function readLine(line: string, s: ParseState): string {
@@ -108,6 +109,7 @@ export function readLine(line: string, s: ParseState): string {
   let add = "";
   if (m.type === "stream_event") {
     const e = m.event ?? {};
+    if (e.type === "content_block_start" && e.content_block?.type === "tool_use" && typeof e.content_block.name === "string") s.step = `Using ${e.content_block.name}`;
     if (e.type === "content_block_start" && e.content_block?.type === "text" && s.text && !s.text.endsWith("\n")) add = "\n\n";
     if (e.type === "content_block_delta" && e.delta?.type === "text_delta") {
       s.sawDelta = true;
@@ -202,7 +204,7 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
   const push = (c: Chunk) => {
     chunks.push(c);
     subs.forEach((f) => f(c));
-    if (c.t !== "text") settle(c.t === "error" ? c.v : undefined);
+    if (c.t === "error" || c.t === "done") settle(c.t === "error" ? c.v : undefined);
   };
   const state: ParseState = { text: "", sawDelta: false };
   let child: ChildProcess;
@@ -263,20 +265,23 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
   child.stdin!.end(input);
   let buf = "";
   child.stdout!.setEncoding("utf8");
+  let sentStep: string | undefined;
+  const feed = (line: string) => {
+    const add = readLine(line, state);
+    if (add) push({ t: "text", v: add });
+    if (state.step && state.step !== sentStep) push({ t: "step", v: (sentStep = state.step) });
+  };
   child.stdout!.on("data", (d: string) => {
     buf += d;
     let i;
     while ((i = buf.indexOf("\n")) >= 0) {
-      const add = readLine(buf.slice(0, i), state);
+      const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
-      if (add) push({ t: "text", v: add });
+      feed(line);
     }
   });
   child.on("close", (code) => {
-    if (buf) {
-      const add = readLine(buf, state);
-      if (add) push({ t: "text", v: add });
-    }
+    if (buf) feed(buf);
     void finish(code === 0 || slot.aborting ? undefined : state.error ?? `Claude Code exited with code ${code}.`);
   });
 

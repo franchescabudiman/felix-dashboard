@@ -1,7 +1,7 @@
 import { validateEntry, type ScheduleEntry } from "../data/schedule-spec.ts";
 import { LANES, laneOf, type Approval, type Conversation, type Lane } from "../data/types.ts";
 import {
-  BLOCKER_FILES, DETAILS_PATH, WORKFLOWS_FILE, HANDOFF_RE, NOTE_PATH, ID_RE, checkChoice, decisionText, derive, fromSnapshot, httpError, parseBlocks, parseLines, safeRel, setStatus, toApproval, toGraph,
+  BLOCKER_FILES, DETAILS_PATH, WORKFLOWS_FILE, HANDOFF_RE, NOTE_PATH, ID_RE, checkChoice, decisionText, derive, fromSnapshot, httpError, parseBlocks, parseLines, parseProgress, safeRel, setStatus, toApproval, toGraph,
   toManual, toSchedule, upcoming, type Block, type Decision, type Origin, type Raw, type Snapshot,
 } from "../server/parse.ts";
 import { FLOWCHART, buildFeed, darkHtml, isLoopNotePath, setReview } from "../server/loop-notes.ts";
@@ -37,6 +37,7 @@ const errorJson = (e: unknown) => {
 const DASH = "dashboard: ";
 const INBOX = "memory/inbox/chat.md";
 const REPLIES = "memory/inbox/replies";
+const STATUS = "memory/inbox/status";
 const CONV_RE = /^[a-z0-9-]{1,40}$/;
 export const ACTIONS_ID = "dashboard-actions";
 const MAX_BODY = 16_384;
@@ -252,7 +253,9 @@ async function updateTurn(gh: GitHub, id: string, patch: Partial<Turn>) {
 }
 
 const stripFront = (md: string) => md.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
-const readReply = (gh: GitHub, path: string) => gh.text(path).then((t) => (t === null ? null : stripFront(t)));
+const readReply = (gh: GitHub, path: string, ms?: number) => gh.text(path, ms).then((t) => (t === null ? null : stripFront(t)));
+/** How long the page may see an older copy of a thing Felix just pushed (a reply, a status line, the inbox). */
+const FRESH_MS = 2_000;
 
 const WAKES_PER_HOUR = 30; // Claude's limit per routine
 
@@ -311,8 +314,9 @@ async function send(gh: GitHub, env: Env, body: Record<string, unknown>) {
 
 async function history(gh: GitHub, env: Env): Promise<Conversation[]> {
   const main = mainSession(env);
-  const turns = parseTurns((await gh.text(INBOX)) ?? "");
-  const have = new Set((await gh.list(REPLIES)).map((n) => `${REPLIES}/${n}`));
+  const [text, names] = await Promise.all([gh.text(INBOX, FRESH_MS), gh.list(REPLIES, FRESH_MS)]);
+  const turns = parseTurns(text ?? "");
+  const have = new Set(names.map((n) => `${REPLIES}/${n}`));
   const convs = new Map<string, Turn[]>();
   for (const t of turns) convs.set(t.conversation, [...(convs.get(t.conversation) ?? []), t]);
   // shortcut: the newest 15 threads across all lanes (each costs reply reads); raise it or read per lane if a quiet lane drops off.
@@ -329,7 +333,7 @@ async function history(gh: GitHub, env: Env): Promise<Conversation[]> {
     }
     const first = ts[0], last = ts.at(-1)!;
     const status = have.has(last.reply) || last.status === "failed" ? "answered" : "waiting";
-    return { id: first.conversation, title: first.conversation === ACTIONS_ID ? "Approvals and retries" : first.text.slice(0, 48), lane: first.lane, status, updated: last.at, messages };
+    return { id: first.conversation, title: first.conversation === ACTIONS_ID ? "Approvals and retries" : first.text.slice(0, 48), lane: first.lane, status, ...(status === "waiting" ? { waitingTurn: last.n } : {}), updated: last.at, messages };
   }));
 }
 
@@ -575,7 +579,11 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       case "GET /chat/reply": {
         const id = `${q("conversation")}-${q("n")}`;
         if (!CONV_RE.test(q("conversation")) || !/^\d{1,6}$/.test(q("n"))) throw httpError(400, "That message id is not valid.");
-        return json({ reply: await cached(`p:${id}`, () => readReply(gh, `${REPLIES}/${id}.md`), 5_000) });
+        return json({ reply: await readReply(gh, `${REPLIES}/${id}.md`, FRESH_MS) });
+      }
+      case "GET /chat/status": {
+        if (!CONV_RE.test(q("conversation")) || !/^\d{1,6}$/.test(q("n"))) throw httpError(400, "That message id is not valid.");
+        return json({ status: parseProgress(await gh.text(`${STATUS}/${q("conversation")}-${q("n")}.json`, FRESH_MS)) });
       }
       default: return json({ error: "Not found." }, 404);
     }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Conversation } from "../src/data/types.ts";
-import { groupByLane, isUnread, lanesIn, markSeen, mergeThreads, preview, stateOf } from "../src/lib/threads.ts";
+import { felixNow, groupByLane, isUnread, lanesIn, markSeen, mergeThreads, pendingReply, preview, progressLine, readReplyNow, stateOf, waited } from "../src/lib/threads.ts";
 
 const t = (id: string, updated: string, extra: Partial<Conversation> = {}): Conversation => ({
   id, title: id, updated, messages: [{ role: "user", text: "q" }, { role: "felix", text: "a" }], ...extra,
@@ -52,4 +52,50 @@ test("threads: preview is one plain line of the last message", () => {
   assert.equal(preview(t("x", "", { messages: [{ role: "felix", text: "**Done.**\n\nSee [[note-a|the note]] and `x`." }] })), "Done. See the note and x.");
   assert.equal(preview(t("x", "", { messages: [{ role: "felix", text: "hi" }, { role: "user", text: "and  you?" }] })), "You: and you?");
   assert.equal(preview(t("x", "", { messages: [] })), "");
+});
+
+const T0 = Date.parse("2026-12-08T10:00:00Z");
+const prog = (state: string, step: string, at: string) => ({ state, step, at }) as never;
+
+test("progress: waited reads as seconds, minutes, hours", () => {
+  assert.deepEqual([0, 42_000, 125_000, 3_725_000, -5].map(waited), ["0s", "42s", "2m 05s", "1h 02m", "0s"]);
+});
+
+test("progress: no status yet is waiting to start; started and working show the step; done and error say so", () => {
+  const sent = "2026-12-08T10:00:00Z";
+  assert.deepEqual(progressLine(null, sent, T0 + 42_000), { phase: "waiting", label: "Waiting for Felix to start", detail: ["42s"] });
+  assert.deepEqual(progressLine(prog("started", "", sent), sent, T0 + 5_000), { phase: "working", label: "Working: starting", detail: ["5s"] });
+  assert.deepEqual(progressLine(prog("working", "Reading memory", "2026-12-08T10:01:50Z"), sent, T0 + 125_000), { phase: "working", label: "Working: Reading memory", detail: ["2m 05s"] });
+  assert.equal(progressLine(prog("done", "Replied", sent), sent, T0).phase, "done");
+  assert.deepEqual(progressLine(prog("error", "Build failed", sent), sent, T0), { phase: "error", label: "Error: Build failed", detail: [] });
+  assert.equal(progressLine(prog("error", "", sent), sent, T0).label, "Error");
+  assert.equal(progressLine(null, "not a date", T0).detail[0], "0s", "a bad date never shows NaN");
+});
+
+test("progress: a working line quiet for over 5 minutes says so", () => {
+  const l = progressLine(prog("working", "Delegating", "2026-12-08T10:00:00Z"), "2026-12-08T10:00:00Z", T0 + 7 * 60_000);
+  assert.deepEqual(l.detail, ["7m 00s", "no update for 7m 00s"]);
+});
+
+test("progress: the reply is read every 3rd poll while fast, every poll when slow, and at once on done or error", () => {
+  const w = prog("working", "x", "2026-12-08T10:00:00Z");
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => readReplyNow(w, i, true)), [false, false, true, false, false, true]);
+  assert.deepEqual([0, 1, 2].map((i) => readReplyNow(null, i, false)), [true, true, true]);
+  assert.equal(readReplyNow(prog("done", "", "2026-12-08T10:00:00Z"), 0, true), true);
+  assert.equal(readReplyNow(prog("error", "", "2026-12-08T10:00:00Z"), 1, true), true);
+});
+
+test("progress: Felix is idle until a thread waits; working beats waiting; one slot per thread", () => {
+  const th = (id: string, updated: string, status: string, last: object, extra: object = {}) => ({ id, updated, status, messages: [{ role: "user", text: "q" }, last], ...extra }) as never;
+  const wait = (progress?: unknown) => ({ role: "felix", text: "", progress });
+  assert.deepEqual(felixNow([], T0), { phase: "idle", label: "Idle", count: 0 });
+  assert.equal(felixNow([th("a", "2026-12-08T09:00:00Z", "answered", { role: "felix", text: "hi" })], T0).phase, "idle");
+  assert.equal(pendingReply({ status: "answered", messages: [{ role: "felix", text: "" }] }), undefined, "answered threads never wait");
+  assert.equal(pendingReply({ status: "waiting", messages: [{ role: "felix", text: "", error: true }] }), undefined, "a failed slot is not waiting");
+  const waiting = th("a", "2026-12-08T09:59:00Z", "waiting", wait(null));
+  const working = th("b", "2026-12-08T09:58:00Z", "waiting", wait(prog("working", "Checking calendar", "2026-12-08T09:59:50Z")));
+  assert.deepEqual(felixNow([waiting], T0), { phase: "waiting", label: "Waiting for Felix to start", count: 1 });
+  assert.deepEqual(felixNow([waiting, working], T0), { phase: "working", label: "Working: Checking calendar", count: 2 });
+  const mac = th("m", "2026-12-08T09:59:00Z", "waiting", { role: "felix", text: "Today" }, { streaming: true });
+  assert.equal(felixNow([mac], T0).label, "Working: writing the reply");
 });

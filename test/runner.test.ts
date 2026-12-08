@@ -8,16 +8,18 @@ import { FIXTURES, tempFelix } from "./helpers.ts";
 // Never the real claude: the fake emits realistic stream-json and costs nothing.
 process.env.FELIX_CLAUDE_BIN = path.join(FIXTURES, "fake-claude.mjs");
 
-async function ask(message: string, conversationId: string): Promise<{ text: string; errors: string[] }> {
+async function ask(message: string, conversationId: string): Promise<{ text: string; errors: string[]; steps: string[] }> {
   const slot = await reserve();
   const run = await slot.start({ message, conversationId, model: "sonnet" });
   return new Promise((resolve) => {
     let text = "";
     const errors: string[] = [];
+    const steps: string[] = [];
     run.subscribe((c: Chunk) => {
       if (c.t === "text") text += c.v;
+      if (c.t === "step") steps.push(c.v);
       if (c.t === "error") errors.push(c.v);
-      if (c.t === "done") resolve({ text, errors });
+      if (c.t === "done") resolve({ text, errors, steps });
     });
   });
 }
@@ -32,6 +34,12 @@ test("readLine keeps main-agent text deltas and drops subagent output", () => {
   assert.equal(readLine("not json", s), "");
   assert.equal(readLine(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Hi there", session_id: "S1" }), s), "");
   assert.equal(s.sessionId, "S1");
+  const tool = (name: string, parent: string | null) => JSON.stringify({ type: "stream_event", parent_tool_use_id: parent, event: { type: "content_block_start", content_block: { type: "tool_use", name } } });
+  assert.equal(readLine(tool("Read", null), s), "", "a tool call adds no text");
+  assert.equal(s.step, "Using Read", "but names the step");
+  readLine(tool("Bash", "toolu_1"), s);
+  assert.equal(s.step, "Using Read", "a subagent's tool call is not the main step");
+
   const noDeltas = { text: "", sawDelta: false };
   assert.equal(readLine(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Only result" }), noDeltas), "Only result");
 });
@@ -49,6 +57,7 @@ test("streams a reply, stores the session, resumes it next time, passes text onl
   const first = await ask(evil, "c1");
   assert.equal(first.text, "Today: Design review at 3:30 PM, then Pilates at 6:00 PM.");
   assert.deepEqual(first.errors, []);
+  assert.deepEqual(first.steps, ["Using Read"], "the tool Felix used shows as a step");
   const [c1] = calls(log);
   assert.equal(c1.stdin, evil);
   assert.ok(!c1.args.includes(evil) && !c1.args.includes("--resume"));

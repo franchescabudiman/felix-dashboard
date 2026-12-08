@@ -1,4 +1,4 @@
-import { LANES, laneOf, type Conversation, type Lane } from "../data/types.ts";
+import { LANES, laneOf, type Conversation, type Lane, type Progress } from "../data/types.ts";
 import { newestFirst } from "./time.ts";
 
 /** Same-time threads keep the order they came in. */
@@ -59,3 +59,57 @@ export function preview(c: Conversation): string {
   const line = last.text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, id, label) => label ?? id).replace(/[#*`>]/g, "").replace(/\s+/g, " ").trim();
   return last.role === "user" ? `You: ${line}` : line;
 }
+
+/** "42s", "2m 05s", "1h 05m": how long a message has waited. */
+export function waited(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+export type Phase = "waiting" | "working" | "done" | "error";
+/** A working line with no update for this long also says so: Felix may have stopped. */
+const QUIET_MS = 5 * 60_000;
+
+/**
+ * The line under a message Felix has not answered. `p`: its latest status (`null`: none yet). `since`: when the message
+ * was sent. `label` is the words; `detail` the changing parts (time waited, how long it has been quiet).
+ */
+export function progressLine(p: Progress | null, since: string, now: number): { phase: Phase; label: string; detail: string[] } {
+  const took = waited(now - (Date.parse(since) || now));
+  if (!p) return { phase: "waiting", label: "Waiting for Felix to start", detail: [took] };
+  if (p.state === "done") return { phase: "done", label: "Done", detail: ["getting the reply"] };
+  if (p.state === "error") return { phase: "error", label: p.step ? `Error: ${p.step}` : "Error", detail: [] };
+  const quiet = now - Date.parse(p.at);
+  return { phase: "working", label: `Working: ${p.step || "starting"}`, detail: [took, ...(quiet > QUIET_MS ? [`no update for ${waited(quiet)}`] : [])] };
+}
+
+/** The reply slot of a thread still waiting for Felix: its last message, Felix's, with no text yet. */
+export function pendingReply<M extends { role: string; text: string; error?: boolean }>(c: { status?: string; messages: readonly M[] }): M | undefined {
+  const last = c.messages.at(-1);
+  return c.status === "waiting" && last?.role === "felix" && !last.text && !last.error ? last : undefined;
+}
+
+/** Felix as a whole, for the Threads header: idle, or what the busiest waiting thread says (working beats waiting; newest first). */
+export function felixNow(
+  threads: readonly { updated: string; status?: string; streaming?: boolean; messages: readonly { role: string; text: string; error?: boolean; progress?: Progress | null }[] }[],
+  now: number,
+): { phase: "idle" | Phase; label: string; count: number } {
+  const lines = threads
+    .flatMap((c) => {
+      const m = pendingReply(c);
+      if (m) return [{ at: c.updated, ...progressLine(m.progress ?? null, c.updated, now) }];
+      // Felix's text is arriving right now (this device, on the Mac).
+      return c.streaming ? [{ at: c.updated, phase: "working" as const, label: "Working: writing the reply", detail: [] as string[] }] : [];
+    })
+    .sort((a, b) => Number(b.phase === "working") - Number(a.phase === "working") || Date.parse(b.at) - Date.parse(a.at));
+  return lines.length ? { phase: lines[0].phase, label: lines[0].label, count: lines.length } : { phase: "idle", label: "Idle", count: 0 };
+}
+
+/**
+ * After a status read: read the reply file too? Every 3rd poll (15 s) while fast, every poll when slow, and at once when
+ * Felix says done or error. Keeps a waiting message to about one GitHub call per 5 s (see watchTurn).
+ */
+export const readReplyNow = (p: Progress | null, tick: number, fast: boolean) =>
+  p?.state === "done" || p?.state === "error" || tick % (fast ? 3 : 1) === (fast ? 2 : 0);

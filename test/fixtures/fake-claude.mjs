@@ -24,6 +24,8 @@ const reply = /approved|rejected/i.test(stdin)
   ? `Noted: ${stdin.trim()}. Resuming that work now.`
   : `Today: Design review at 3:30 PM, then Pilates at 6:00 PM.${r >= 0 ? " (continued)" : ""}`;
 ev({ type: "message_start", message: { id: "msg_fake", role: "assistant", content: [] } });
+ev({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_fake_read", name: "Read" } });
+ev({ type: "content_block_stop", index: 0 });
 ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
 ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "subagent text that must not show" } }, "toolu_fake_sub");
 for (const word of reply.split(/(?<= )/)) {

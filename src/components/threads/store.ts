@@ -1,6 +1,7 @@
 "use client";
 import { useSyncExternalStore } from "react";
-import { conversations, laneOf, type Conversation } from "@/data";
+import { conversations, laneOf, type Conversation, type Progress } from "@/data";
+import type { ChatEvent } from "@/data/conversations";
 
 export interface Msg {
   role: "user" | "felix";
@@ -10,6 +11,8 @@ export interface Msg {
   error?: boolean;
   /** Shown until reply text arrives, e.g. "Felix is working on it." */
   status?: string;
+  /** What Felix says it is doing on this message (`null`: nothing yet; absent: no progress to show). */
+  progress?: Progress | null;
   /** The cloud session answering this message (or Felix's main session). */
   href?: string;
   /** Label for `href`; default "Open session". */
@@ -75,24 +78,45 @@ export async function send(thread: Conversation, text: string, voice = false) {
     updated: now(),
     messages: [...t.messages, { role: "user", text, at: now() }, { role: "felix", text: "", key }],
   }));
+  await follow(id, key, text, conversations.ask(text, undefined, id, laneOf(thread.lane)));
+}
+
+/**
+ * A saved thread whose last message is still waiting for Felix (sent from another device, or before a reload) gets its
+ * own reply slot and the same progress and reply poll as a send. Does nothing when this page already follows the thread.
+ */
+export function resume(thread: Conversation) {
+  if (thread.waitingTurn === undefined || !conversations.watch || live.some((t) => t.id === thread.id)) return;
+  const key = nextKey++;
+  const messages: Msg[] = thread.messages.map((m) => ({ ...m }));
+  const asked = messages.findLast((m) => m.role === "user")?.text ?? "";
+  if (messages.at(-1)?.role === "felix") messages.pop(); // the "Waiting for Felix" line the server wrote; the slot replaces it
+  live = [{ ...thread, messages: [...messages, { role: "felix", text: "", key }], streaming: false, voice: false }, ...live];
+  listeners.forEach((l) => l());
+  void follow(thread.id, key, asked, conversations.watch(thread.id, thread.waitingTurn, Date.parse(thread.updated) || Date.now()));
+}
+
+/** Follows one reply slot of one thread until its answer lands or fails. Each follow writes only to its own slot. */
+async function follow(id: string, key: number, text: string, stream: AsyncGenerator<ChatEvent>) {
+  const now = () => new Date().toISOString();
   const patch = (p: Partial<Msg>, t?: Partial<LiveThread>) =>
     update(id, (x) => ({ ...x, ...t, messages: x.messages.map((m) => (m.key === key ? { ...m, ...p } : m)) }));
 
   let reply = "";
   try {
-    for await (const chunk of conversations.ask(text, undefined, id, laneOf(thread.lane))) {
+    for await (const chunk of stream) {
       if (typeof chunk !== "string") {
         // Saved: the answer comes later, so the reply box is free meanwhile.
-        patch({ status: chunk.text, href: chunk.href, linkText: chunk.linkText }, chunk.waiting ? { streaming: false } : undefined);
+        patch({ status: chunk.text, href: chunk.href, linkText: chunk.linkText, progress: chunk.progress }, chunk.waiting ? { streaming: false } : undefined);
         continue;
       }
       reply += chunk;
-      patch({ text: reply, status: undefined, href: undefined, linkText: undefined }, { streaming: true });
+      patch({ text: reply, status: undefined, href: undefined, linkText: undefined, progress: undefined }, { streaming: true });
     }
   } catch (err) {
     const e = err as Error & { href?: string; retry?: boolean };
     patch(
-      { text: reply ? `${reply}\n\n${e.message}` : e.message || "Could not reach Felix.", error: true, status: undefined, href: e.href, retry: e.retry ? text : undefined, at: now() },
+      { text: reply ? `${reply}\n\n${e.message}` : e.message || "Could not reach Felix.", error: true, status: undefined, progress: undefined, href: e.href, retry: e.retry ? text : undefined, at: now() },
       { streaming: false, status: "answered", updated: now() },
     );
     return;

@@ -178,6 +178,15 @@ export const NEW_LANES: Lane[] = ["felix", "swify", "local"];
 /** Anything unknown or missing (older turns) is the main lane. */
 export const laneOf = (v: unknown): Lane => (LANES as readonly unknown[]).includes(v) ? (v as Lane) : "felix";
 
+/** What Felix says it is doing on one turn: memory/inbox/status/<turn id>.json, written by scripts/inbox_status.py in Felix's repo. */
+export interface Progress {
+  state: "started" | "working" | "done" | "error";
+  /** One short line, e.g. "Reading memory". May be empty. */
+  step: string;
+  /** ISO time of this update. */
+  at: string;
+}
+
 export interface Conversation {
   id: string;
   title: string;
@@ -187,6 +196,8 @@ export interface Conversation {
   status?: "waiting" | "answered";
   /** ISO string. */
   updated: string;
+  /** Cloud: the number of the last turn when it has no reply yet, so the page can follow its progress. */
+  waitingTurn?: number;
   /** `href`: the cloud Felix session that is answering this message (cloud mode). */
   messages: { role: "user" | "felix"; text: string; href?: string; linkText?: string }[];
 }

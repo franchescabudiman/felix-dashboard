@@ -61,13 +61,13 @@ export function github(env: GhEnv) {
 
   return {
     branch,
-    /** Text of a file (UTF-8), or null when it does not exist. Raw media type, so files over 1 MB work too. */
-    text: (path: string) => cached(`t:${path}`, async () => {
+    /** Text of a file (UTF-8), or null when it does not exist. Raw media type, so files over 1 MB work too. `ms`: how long a read may be reused (default 30 s). */
+    text: (path: string, ms?: number) => cached(`t:${path}`, async () => {
       const res = await call(`/contents/${enc(path)}?ref=${branch}`, { accept: "application/vnd.github.raw+json" });
       if (res.status === 404) return null;
       if (!res.ok) throw fail(res);
       return res.text();
-    }),
+    }, ms),
     /** Bytes and blob sha, for a write with a sha check. Never cached. */
     async file(path: string): Promise<GhFile | null> {
       const res = await call(`/contents/${enc(path)}?ref=${branch}`);
@@ -92,13 +92,13 @@ export function github(env: GhEnv) {
       return { commit: j.commit.sha, at: j.commit.committer?.date ?? new Date().toISOString() };
     },
     /** File names in a folder ([] when missing). */
-    list: (path: string) => cached(`l:${path}`, async () => {
+    list: (path: string, ms?: number) => cached(`l:${path}`, async () => {
       const res = await call(`/contents/${enc(path)}?ref=${branch}`);
       if (res.status === 404) return [] as string[];
       if (!res.ok) throw fail(res);
       const j = await res.json();
       return Array.isArray(j) ? (j as { name: string; type: string }[]).filter((x) => x.type === "file").map((x) => x.name) : [];
-    }),
+    }, ms),
     /**
      * Commits on main since `since` (ISO) that touched `path`, newest first. Filtered by path because the repo makes
      * 25–60 commits a day; paged (100 each). shortcut: stops after 5 pages (500 commits to one file); raise if a file gets busier.
