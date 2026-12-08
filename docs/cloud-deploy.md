@@ -123,6 +123,11 @@ What you see after sending:
 
 - **"Sent · Felix is on it"**: saved and Felix was woken. The answer appears here when Felix has written it. If there
   is still no answer after 10 minutes, it says so and offers **Open in Claude**.
+- **Progress line**: above that text, "Waiting for Felix to start · 42s" becomes "Working: <step> · 2m 05s" once Felix
+  runs `scripts/inbox_status.py <turn id> working "<step>"` (it pushes `memory/inbox/status/<turn id>.json`); a failed run
+  shows "Felix hit an error: <reason>". The pill at the top of the thread list says "Felix is idle" or what is running.
+  Cost: the page reads that status file every 5 s and the reply every 15 s (about 960 GitHub calls an hour per waiting
+  message, limit 5000), slowing to 480 an hour after 15 minutes; nothing is read while the page is hidden.
 - **"Saved for Felix · … Felix answers at its next turn, the next time it runs"**: saved, but Felix was not woken
   (no token yet, the hourly limit, or the poke failed; the reason is shown). "Next turn" means the next time the
   main-lane Felix runs: when you message Felix in the Claude app, or a scheduled run. On a phone-only day that can be
@@ -244,7 +249,7 @@ Without it, Cloud mode on the Mac says so; "This Mac" works as before. Other opt
   node test/fixtures/fake-cloud.mjs /tmp/fx 8790     # prints {"base", "token"}
   (cd test/fixtures && python3 -m http.server 8765 --bind 127.0.0.1) &
   node scripts/build-cloud.mjs
-  CLOUD_ENV='{"GITHUB_TOKEN":"gh-fake-token","GITHUB_API":"http://127.0.0.1:8790","MAIN_SESSION_URL":"https://claude.ai/code/session_main_fake","ICAL_URL":"http://127.0.0.1:8765/calendar.ics","ACCESS_TEAM_DOMAIN":"http://127.0.0.1:8790","ACCESS_AUD":"fake-aud","ALLOWED_EMAIL":"franchesca@example.com"}' node scripts/cloud-local.mjs 8788 &
+  CLOUD_ENV='{"GITHUB_TOKEN":"gh-fake-token","GITHUB_API":"http://127.0.0.1:8790","ROUTINE_API":"http://127.0.0.1:8790","ROUTINE_ID":"r1","ROUTINE_FIRE_TOKEN":"routine-fake-token","MAIN_SESSION_URL":"https://claude.ai/code/session_main_fake","ICAL_URL":"http://127.0.0.1:8765/calendar.ics","ACCESS_TEAM_DOMAIN":"http://127.0.0.1:8790","ACCESS_AUD":"fake-aud","ALLOWED_EMAIL":"franchesca@example.com"}' node scripts/cloud-local.mjs 8788 &
   node scripts/phase3b-shots.cjs cloud http://felix.localhost:8788 http://127.0.0.1:8790 <token>
   npm run build
   node scripts/phase3-fixture.mjs /tmp/mac

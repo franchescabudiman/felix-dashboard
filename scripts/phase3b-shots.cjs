@@ -58,11 +58,13 @@ const settle = (page) => page.waitForTimeout(1500);
       // No wake-up routine: an honest note; Felix answers at its next turn; Open in Claude is the instant path.
       await page.getByLabel("Ask Felix").fill("Are you there?");
       await page.keyboard.press("Enter");
+      // Sending opens the new thread in Threads; no wake-up, so the line under the message says so.
+      await page.waitForURL(/\/threads\?t=/);
+      await page.getByText("Waiting for Felix to start").last().waitFor();
       await page.getByText(/Saved for Felix · sent .*Felix answers at its next turn, the next time it runs\. For an answer now, open Felix in Claude\./).waitFor();
-      await page.locator("section[aria-label=Conversation]").getByRole("link", { name: "Open in Claude" }).waitFor();
+      await page.locator("section[aria-label^='Thread:']").getByRole("link", { name: "Open in Claude" }).waitFor();
       await shot("home-chat");
-      await page.keyboard.press("Escape");
-      await page.goto(base + "/workflow", { waitUntil: "load" });
+      await page.goto(base + "/workflow#approvals", { waitUntil: "load" });
       await page.getByText("Pick a way to connect Swify's Gmail and Drive").waitFor();
       assert.ok(await page.getByText("No live activity yet: Felix's activity log isn't switched on in the cloud.").count() >= 1);
       await page.getByText("No tasks yet.").waitFor();
@@ -99,28 +101,40 @@ const settle = (page) => page.waitForTimeout(1500);
     await page.getByText("Send 12 December invoices to Swify clients").waitFor();
     await shot("home");
     if (mode === "cloud") {
-      // Chat with the wake-up routine set: each message is saved, then the (fake) main lane is woken and answers.
+      // Chat with the wake-up routine set: each message is saved, then the (fake) main lane is woken. Sending opens the
+      // thread in Threads, where each message keeps its own line and its own check for progress and the reply.
       await page.getByRole("link", { name: "Open in Claude" }).first().waitFor();
       await page.getByLabel("Ask Felix").fill("What is on my schedule today?");
       await page.keyboard.press("Enter");
-      await page.getByText(/Sent · Felix is on it/).first().waitFor();
-      // A second message while the first waits: each keeps its own slot and its own check for the reply.
+      await page.waitForURL(/\/threads\?t=/);
+      const thread = page.locator("section[aria-label^='Thread:']");
+      await thread.getByText(/Sent · Felix is on it/).first().waitFor();
+      await thread.getByText(/Waiting for Felix to start/).first().waitFor();
+      // A second message while the first waits: each keeps its own slot.
       await page.getByLabel("Ask Felix").fill("And tomorrow?");
       await page.keyboard.press("Enter");
-      await page.getByText(/Sent · Felix is on it/).nth(1).waitFor({ timeout: 15000 });
-      await shot("home-chat-waiting");
+      await thread.getByText(/Sent · Felix is on it/).nth(1).waitFor({ timeout: 15000 });
       const state = await (await fetch(`${arg3}/_fake/state`)).json();
       assert.ok(state.fires.slice(-2).every((f) => /^dashboard note c\d+-\d+$/.test(f.text)), "the wake-up never carries the message");
-      await page.getByText("Fake Felix reply to: What is on my schedule today?").waitFor({ timeout: 40000 });
-      await page.getByText("Fake Felix reply to: And tomorrow?").waitFor({ timeout: 40000 });
-      const lines = (await page.locator("section[aria-label=Conversation] ol > li").allTextContents()).map((t) => t.trim());
-      assert.deepEqual(lines.slice(-4), ["What is on my schedule today?", "Fake Felix reply to: What is on my schedule today?", "And tomorrow?", "Fake Felix reply to: And tomorrow?"]);
+      // Felix reports a step: the first message's line becomes "Working: <step>" (the status file Felix pushes).
+      const turn = state.fires.at(-2).text.replace("dashboard note ", "");
+      await fetch(`${arg3}/_fake/commit`, { method: "POST", body: JSON.stringify({ path: `memory/inbox/status/${turn}.json`, content: JSON.stringify({ state: "working", step: "Reading memory/now.md", at: new Date().toISOString() }) }) });
+      await page.getByText("Working: Reading memory/now.md").last().waitFor({ timeout: 15000 });
+      await shot("home-chat-waiting");
+      await thread.getByText("Fake Felix reply to: What is on my schedule today?").waitFor({ timeout: 40000 });
+      await thread.getByText("Fake Felix reply to: And tomorrow?").waitFor({ timeout: 40000 });
+      const text = (await thread.innerText()).replace(/\s+/g, " ");
+      let pos = 0; // each line appears after the one before it
+      for (const t of ["What is on my schedule today?", "Fake Felix reply to: What is on my schedule today?", "And tomorrow?", "Fake Felix reply to: And tomorrow?"]) {
+        const at = text.indexOf(t, pos);
+        assert.ok(at >= 0, `thread order wrong at "${t}": ${text}`);
+        pos = at + t.length;
+      }
       await shot("home-chat-reply");
-      await page.keyboard.press("Escape");
     }
 
     // Agent: approvals and manual work.
-    await page.goto(base + "/workflow", { waitUntil: "load" });
+    await page.goto(base + "/workflow#approvals", { waitUntil: "load" });
     const manual = page.locator("section", { hasText: "Export the laser-cut decor files from Rhino" }).first();
     await manual.waitFor();
     await page.getByText("Your Mac is on it.").waitFor();
@@ -153,7 +167,7 @@ const settle = (page) => page.waitForTimeout(1500);
       const banner = page.locator("section", { hasText: "Send 12 December invoices to Swify clients" }).first();
       if (!s.mobile) {
         // Schedules: saved to schedules.json in the (fake) repo; the UI says Felix makes the cloud task.
-        await page.getByRole("button", { name: "New", exact: true }).click();
+        await page.getByRole("button", { name: "New scheduled job" }).click();
         await page.getByLabel("What").fill("Morning briefing");
         await page.getByRole("button", { name: "Add" }).click();
         await page.getByText("Felix creates the cloud task at its next turn.").waitFor();
