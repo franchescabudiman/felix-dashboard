@@ -168,6 +168,8 @@ export function toApproval(f: Record<string, string>, origin: Origin, options: O
  * FELIX local sets the status. The dashboard never writes these blocks.
  */
 export interface ManualItem { id: string; title: string; summary: string; handoff: string; created: string; status: "waiting" | "picked-up" | "done" | "blocked" }
+/** The generated workflow list (scripts/build-workflows.py in Felix's repo). */
+export const WORKFLOWS_FILE = "outputs/dashboard/workflows.json";
 export const HANDOFF_RE = /^(swify\/)?outputs\/handoffs\/[A-Za-z0-9._-]{1,120}\.md$/;
 const MANUAL_STATUS = ["waiting", "picked-up", "done", "blocked"] as const;
 

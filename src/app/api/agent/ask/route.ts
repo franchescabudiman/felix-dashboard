@@ -1,10 +1,11 @@
+import { laneOf } from "@/data/types";
 import { errorResponse, httpError, readBody, writeGuard } from "@/server/felix-dir";
 import { MODELS, reserve } from "@/server/runner";
 
 export const dynamic = "force-dynamic";
 
 /**
- * POST { message, conversationId, model? } -> application/x-ndjson lines: {"t":"text","v":"..."} ... {"t":"done"}
+ * POST { message, conversationId, model?, lane? } -> application/x-ndjson lines: {"t":"text","v":"..."} ... {"t":"done"}
  * (or {"t":"error","v":"..."} before done). Runs `claude -p` in FELIX_DIR, continuing that conversation's session.
  * Closing the request (Stop, New, or a new message) kills the run. One run at a time: a second one gets 409.
  */
@@ -21,7 +22,7 @@ export async function POST(req: Request) {
     const model = MODELS.includes(String(b.model)) ? String(b.model) : undefined;
     const slot = await reserve();
     try {
-      run = await slot.start({ message, conversationId, model });
+      run = await slot.start({ message, conversationId, model, lane: laneOf(b.lane) });
     } catch (e) {
       slot.release();
       throw e;

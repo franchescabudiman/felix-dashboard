@@ -1,6 +1,6 @@
 import { formatAgo } from "@/lib/time";
 import { emit, getJson, makeSource, modelAlias, postJson } from "./source";
-import type { Conversation } from "./types";
+import type { Conversation, Lane } from "./types";
 
 /** A status line shown in place of the reply until text arrives (e.g. "Felix is working on it" + its session link). */
 export interface ChatStatus {
@@ -20,9 +20,10 @@ export interface ConversationsSource {
   /**
    * The chat transport (pluggable): send one message, get an async stream of reply text and status events; abort with
    * `signal`. Mac: /api/agent/ask runs `claude -p --output-format stream-json` in FELIX_DIR, continuing this
-   * conversation's session. Cloud: see `cloudAsk`.
+   * conversation's session. Cloud: see `cloudAsk`. `lane` only matters for the first message of a thread: a follow-up stays
+   * in its thread's lane.
    */
-  ask(message: string, signal?: AbortSignal, conversationId?: string): AsyncGenerator<ChatEvent>;
+  ask(message: string, signal?: AbortSignal, conversationId?: string, lane?: Lane): AsyncGenerator<ChatEvent>;
   /** Cloud only: Felix's main session in the Claude app (MAIN_SESSION_URL), or null. */
   sessionLink(): Promise<string | null>;
   /** Saves a finished exchange to History. */
@@ -35,6 +36,8 @@ let past: Conversation[] = [
   {
     id: "h1",
     title: "Invoice run for December",
+    lane: "swify",
+    status: "waiting",
     updated: ago(3),
     messages: [
       { role: "user", text: "How many Swify invoices are ready to go out?" },
@@ -44,6 +47,8 @@ let past: Conversation[] = [
   {
     id: "h2",
     title: "Saturday dinner",
+    lane: "felix",
+    status: "answered",
     updated: ago(26),
     messages: [
       { role: "user", text: "Book dinner for Saturday, 7:30 PM." },
@@ -53,11 +58,21 @@ let past: Conversation[] = [
   {
     id: "h3",
     title: "YUMA hours",
+    lane: "local",
+    status: "answered",
     updated: ago(50),
     messages: [
       { role: "user", text: "Log my YUMA hours for this week." },
       { role: "felix", text: "Logged 21.5 hours to the sheet. Friday reminder set." },
     ],
+  },
+  {
+    id: "h4",
+    title: "Swify finance loop: costs model",
+    lane: "routine",
+    status: "answered",
+    updated: ago(30),
+    messages: [{ role: "felix", text: "Finance loop finished. Costs model drafted; two assumptions need your review." }],
   },
 ];
 
@@ -98,10 +113,10 @@ const mock: ConversationsSource = {
 };
 
 /** Reads the server's NDJSON stream: {"t":"text","v"} chunks, then {"t":"done"}, or {"t":"error","v"}. */
-async function* askReal(message: string, signal?: AbortSignal, conversationId = "default"): AsyncGenerator<string> {
+async function* askReal(message: string, signal?: AbortSignal, conversationId = "default", lane?: Lane): AsyncGenerator<string> {
   const res = await fetch("/api/agent/ask", {
     method: "POST", headers: { "content-type": "application/json" }, signal,
-    body: JSON.stringify({ message, conversationId, model: modelAlias() }),
+    body: JSON.stringify({ message, conversationId, lane, model: modelAlias() }),
   });
   if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error ?? "Could not reach Felix.");
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -144,9 +159,9 @@ const OPEN_IN_CLAUDE = "Open in Claude";
  * file (GitHub reads, never the model) every 15 s while visible, with no time limit, and shows it when it appears.
  * The input is free meanwhile. Seam: a live streaming transport can replace this function; the interface stays the same.
  */
-async function* cloudAsk(message: string, signal?: AbortSignal, conversationId = "default"): AsyncGenerator<ChatEvent> {
+async function* cloudAsk(message: string, signal?: AbortSignal, conversationId = "default", lane?: Lane): AsyncGenerator<ChatEvent> {
   yield { t: "status", text: "Sending to Felix…" };
-  const [r, main] = await Promise.all([postJson<Sent>("/api/cloud/chat/send", { message, conversationId }), sessionLink().catch(() => null)]);
+  const [r, main] = await Promise.all([postJson<Sent>("/api/cloud/chat/send", { message, conversationId, lane }), sessionLink().catch(() => null)]);
   emit("conversations");
   const sent = Date.now();
   const link = main ? { href: main, linkText: OPEN_IN_CLAUDE } : {};

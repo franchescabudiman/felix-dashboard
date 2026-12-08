@@ -166,11 +166,52 @@ export interface Stats {
   minutesSaved: number;
 }
 
+/**
+ * A lane is a Claude session working one area. Every thread belongs to one: "felix" (the main cloud lane, the default),
+ * "swify" (Swify Manager), "local" (FELIX local, on the Mac) or "routine" (loop and routine reports).
+ */
+export const LANES = ["felix", "swify", "local", "routine"] as const;
+export type Lane = (typeof LANES)[number];
+export const LANE_LABEL: Record<Lane, string> = { felix: "Felix", swify: "Swify", local: "FELIX local", routine: "Routines" };
+/** Lanes you can start a new thread in. */
+export const NEW_LANES: Lane[] = ["felix", "swify", "local"];
+/** Anything unknown or missing (older turns) is the main lane. */
+export const laneOf = (v: unknown): Lane => (LANES as readonly unknown[]).includes(v) ? (v as Lane) : "felix";
+
 export interface Conversation {
   id: string;
   title: string;
+  /** Older saved conversations have none: they are Felix's. */
+  lane?: Lane;
+  /** "waiting": the last message has no answer yet. */
+  status?: "waiting" | "answered";
   /** ISO string. */
   updated: string;
   /** `href`: the cloud Felix session that is answering this message (cloud mode). */
   messages: { role: "user" | "felix"; text: string; href?: string; linkText?: string }[];
 }
+
+/** What a workflow is made of: a plain script, a Claude agent, or a script that hands over to the model when it finds something. */
+export type WorkflowKind = "script" | "agent" | "script-then-model";
+/** What starts it: a Claude Code hook, a schedule, a loop, by hand, or (a library) another script. */
+export type WorkflowTrigger = "hook" | "cron" | "loop" | "manual" | "library";
+export interface Workflow {
+  id: string;
+  name: string;
+  /** Path in Felix's repo. */
+  path: string;
+  source: "felix" | "swify" | "rhino" | "routine" | "schedule";
+  kind: WorkflowKind;
+  trigger: WorkflowTrigger;
+  /** The hook events, the cadence or the schedule. */
+  detail: string;
+  /** First line of the script's docstring, or the routine's purpose. */
+  does: string;
+  /** null: nothing says (a script run by hand). */
+  enabled: boolean | null;
+  /** ISO date or date-time, only when a file shows it. */
+  lastRun?: string | null;
+  nextRun?: string | null;
+}
+/** `errors` names each source that could not be read; `items` still holds all the others. */
+export interface WorkflowList { items: Workflow[]; errors: { source: string; message: string }[]; generated?: string }

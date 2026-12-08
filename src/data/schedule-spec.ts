@@ -83,3 +83,16 @@ export function validateEntry(x: unknown): Omit<ScheduleEntry, "id" | "created">
   parseSchedule(schedule);
   return { name, prompt, schedule };
 }
+
+/** The next time any of the calendar intervals fires after `from`, or null. Looks 8 days ahead. */
+export function nextRun(intervals: CalendarInterval[], from = new Date()): Date | null {
+  let best: Date | null = null;
+  for (let d = 0; d < 9; d++) {
+    for (const iv of intervals) {
+      const t = new Date(from.getFullYear(), from.getMonth(), from.getDate() + d, iv.Hour, iv.Minute);
+      if (t <= from || (iv.Day !== undefined && t.getDate() !== iv.Day) || (iv.Month !== undefined && t.getMonth() + 1 !== iv.Month) || (iv.Weekday !== undefined && t.getDay() !== iv.Weekday % 7)) continue;
+      if (!best || t < best) best = t;
+    }
+  }
+  return best;
+}

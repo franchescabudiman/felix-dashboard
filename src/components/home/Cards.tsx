@@ -1,48 +1,21 @@
 "use client";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
-import { approvals, calendar, subagents, useSource } from "@/data";
-import type { Approval, Subagent } from "@/data";
-import { formatClock, formatElapsed } from "@/lib/time";
+import { useEffect, useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { approvals, subagents, useSource } from "@/data";
+import type { Approval } from "@/data";
+import { formatElapsed } from "@/lib/time";
 
-function Card({ title, corner, children, className = "" }: { title: string; corner?: ReactNode; children: ReactNode; className?: string }) {
+/** The two switchyard cards: small, top-left of Home, and absent (no empty state) when there is nothing to show. */
+function Card({ title, corner, children }: { title: string; corner?: ReactNode; children: ReactNode }) {
   return (
-    <section className={`anim-rise flex flex-col md:min-h-[180px] rounded-xl border border-line bg-card p-[18px] ${className}`}>
-      <header className="mb-3.5 flex items-baseline justify-between text-[12.5px] text-ink-3 md:text-[12px]">
+    <section className="anim-rise flex flex-col rounded-xl border border-line bg-card p-3.5">
+      <header className="mb-2.5 flex min-h-6 items-center justify-between text-[12px] text-ink-3">
         <h2 className="font-normal">{title}</h2>
-        <span>{corner}</span>
+        <span className="flex items-center gap-1">{corner}</span>
       </header>
       {children}
     </section>
-  );
-}
-
-const Quiet = ({ children }: { children: ReactNode }) => <p className="text-[13px] text-ink-3">{children}</p>;
-/** A real source's plain-English error, linked when it says where to fix it. */
-const Problem = ({ error }: { error: Error & { href?: string } }) =>
-  error.href ? <Quiet><Link href={error.href} className="underline decoration-line-strong underline-offset-4 hover:text-ink">{error.message}</Link></Quiet> : <Quiet>{error.message}</Quiet>;
-
-export function UpNextCard() {
-  const { data, error } = useSource(() => calendar.upNext(3), "calendar");
-  return (
-    <Card title="Up next" corner="Calendar" className="hidden md:flex" >
-      {data?.length ? (
-        <ul className="flex flex-col gap-[7px]">
-          {data.map((c) => (
-            <li key={c.id} className="grid grid-cols-[72px_1fr] items-baseline text-[13.5px]">
-              <time dateTime={c.start} className={`tabular ${c.isNext ? "text-plum-bar" : "text-ink-3"}`}>
-                {c.allDay ? "All day" : formatClock(new Date(c.start))}
-              </time>
-              <span className={c.isNext ? "text-ink" : "text-ink-2"}>{c.title}</span>
-            </li>
-          ))}
-        </ul>
-      ) : data ? (
-        <Quiet>Nothing coming up.</Quiet>
-      ) : error ? (
-        <Problem error={error} />
-      ) : null}
-    </Card>
   );
 }
 
@@ -78,15 +51,26 @@ export const SavedText = ({ a }: { a: Approval }) => {
   return a.saved?.pickedUp ? <>{word}. Felix picked it up.</> : <>{word} and saved. Felix sees it at its next turn.</>;
 };
 
-export function ApprovalCard() {
-  const { data, error } = useSource(() => approvals.pending(), "approvals");
+const NAV_BTN = "grid h-6 w-6 place-items-center rounded-md text-ink-2 transition-colors hover:bg-hover hover:text-ink";
+const PRIMARY = "h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white disabled:opacity-60";
+
+/** One approval at a time, with ‹ › to move through the rest. Renders nothing when nothing needs her. */
+export function ActionNeededCard() {
+  const { data } = useSource(() => approvals.pending(), "approvals");
+  const [selected, setSelected] = useState<string>();
   const [confirming, setConfirming] = useState(false);
   const [choice, setChoice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ id: string; title: string; text: string } | null>(null);
   // Cloud decisions stay listed as "saved" until Felix picks them up; items that still need her come first.
-  const open = data?.filter((a) => !a.saved) ?? [];
-  const top = open[0] ?? data?.[0];
+  const items = [...(data?.filter((a) => !a.saved) ?? []), ...(data?.filter((a) => a.saved) ?? [])];
+  const top = items.find((a) => a.id === selected) ?? items[0];
+  const at = top ? items.indexOf(top) : 0;
+  const go = (to: number) => {
+    setSelected(items[(to + items.length) % items.length].id);
+    setConfirming(false);
+    setChoice(undefined);
+  };
 
   const decide = async (a: Approval, decision: "approved" | "rejected", resend = false) => {
     setBusy(true);
@@ -103,90 +87,91 @@ export function ApprovalCard() {
   const own = note && data?.find((a) => a.id === note.id);
   const noteText = !note || own?.sending || own?.unsent || own?.saved ? "" : note.id === top?.id ? note.text : `${note.title}: ${note.text}`;
 
+  if (!top) return null;
   return (
-    <Card title="Needs approval" corner={open.length ? <span className="text-plum-bar">{open.length}</span> : undefined}>
-      {top ? (
-        confirming ? (
-          <div role="group" aria-label="Confirm approval">
-            <p className="text-[14px] leading-snug">{willDo(top, choice)}</p>
-            <div className="mt-3.5 flex gap-2">
-              <button type="button" onClick={() => decide(top, "approved")} disabled={busy} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white disabled:opacity-60">
-                {top.amount ? `Confirm · $${top.amount.toLocaleString("en-US")}` : "Confirm"}
-              </button>
-              <button type="button" onClick={() => setConfirming(false)} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">
-                Cancel
-              </button>
-            </div>
-          </div>
-        ) : (
+    <Card
+      title="Action needed"
+      corner={
+        items.length > 1 && (
           <>
-            <h3 className="-mt-1 text-[13.5px] font-normal leading-snug">{top.title}</h3>
-            <p className="mt-1 text-[12.5px] text-ink-3">{top.summary}</p>
-            {top.sending && <p role="status" className="mt-1 text-[12.5px] text-accent-text">Sending to Felix. The reply goes to History.</p>}
-            {top.unsent && <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{top.unsent.error}</p>}
-            {top.saved && <p role="status" className="mt-1 text-[12.5px] text-accent-text"><SavedText a={top} /></p>}
-            {noteText && <p role="status" className="mt-1 text-[12.5px] text-accent-text">{noteText}</p>}
-            <div className="mt-3 flex gap-2">
-              {!top.unsent && !top.sending && !top.saved && top.options?.length ? null : top.unsent ? (
-                <button type="button" disabled={busy} onClick={() => decide(top, top.unsent!.decision, true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white disabled:opacity-60">
-                  Tell Felix again
-                </button>
-              ) : !top.sending && !top.saved && (
-                <button type="button" onClick={() => setConfirming(true)} className="h-[30px] rounded-[7px] bg-[#ededed] px-3 text-[13px] font-medium text-[#0a0a0b] transition-colors hover:bg-white">
-                  Approve
-                </button>
-              )}
-              <Link href="/agent" className="grid h-[30px] place-items-center rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">
-                Review
-              </Link>
-            </div>
-            {!top.unsent && !top.sending && !top.saved && !!top.options?.length && (
-              <div className="mt-3">
-                <OptionList a={top} disabled={busy} onPick={(k) => { setChoice(k); setConfirming(true); }} />
-              </div>
-            )}
+            <span className="tabular mr-1 text-ink-2" aria-live="polite">{at + 1} of {items.length}</span>
+            <button type="button" aria-label="Previous item" onClick={() => go(at - 1)} className={NAV_BTN}><ChevronLeft width={15} height={15} aria-hidden /></button>
+            <button type="button" aria-label="Next item" onClick={() => go(at + 1)} className={NAV_BTN}><ChevronRight width={15} height={15} aria-hidden /></button>
           </>
         )
-      ) : data ? (
-        <Quiet>{noteText || "Nothing waiting on you."}</Quiet>
-      ) : error ? (
-        <Problem error={error} />
-      ) : null}
+      }
+    >
+      {confirming ? (
+        <div role="group" aria-label="Confirm approval">
+          <p className="text-[14px] leading-snug">{willDo(top, choice)}</p>
+          <div className="mt-3 flex gap-2">
+            <button type="button" onClick={() => decide(top, "approved")} disabled={busy} className={PRIMARY}>
+              {top.amount ? `Confirm · $${top.amount.toLocaleString("en-US")}` : "Confirm"}
+            </button>
+            <button type="button" onClick={() => setConfirming(false)} className="h-[30px] rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <h3 className="text-[13.5px] font-normal leading-snug">{top.title}</h3>
+          <p className="mt-1 text-[12.5px] text-ink-3">{top.summary}</p>
+          {top.sending && <p role="status" className="mt-1 text-[12.5px] text-accent-text">Sending to Felix. The reply goes to History.</p>}
+          {top.unsent && <p role="alert" className="mt-1 text-[12.5px] text-st-fail">{top.unsent.error}</p>}
+          {top.saved && <p role="status" className="mt-1 text-[12.5px] text-accent-text"><SavedText a={top} /></p>}
+          {noteText && <p role="status" className="mt-1 text-[12.5px] text-accent-text">{noteText}</p>}
+          <div className="mt-3 flex gap-2">
+            {!top.unsent && !top.sending && !top.saved && top.options?.length ? null : top.unsent ? (
+              <button type="button" disabled={busy} onClick={() => decide(top, top.unsent!.decision, true)} className={PRIMARY}>Tell Felix again</button>
+            ) : !top.sending && !top.saved && (
+              <button type="button" onClick={() => setConfirming(true)} className={PRIMARY}>Approve</button>
+            )}
+            <Link href="/workflow" className="grid h-[30px] place-items-center rounded-[7px] border border-line-strong px-3 text-[13px] transition-colors hover:bg-hover">
+              Review
+            </Link>
+          </div>
+          {!top.unsent && !top.sending && !top.saved && !!top.options?.length && (
+            <div className="mt-3">
+              <OptionList a={top} disabled={busy} onPick={(k) => { setChoice(k); setConfirming(true); }} />
+            </div>
+          )}
+        </>
+      )}
     </Card>
   );
 }
 
-const DOT: Record<Subagent["status"], string> = {
-  running: "bg-st-run shadow-[0_0_0_3px_rgba(154,103,240,0.22)]",
-  waiting: "bg-st-wait",
-  done: "bg-st-done",
-  failed: "bg-st-fail",
-};
-const STATUS_LABEL: Record<Subagent["status"], string> = { running: "running", waiting: "waiting", done: "done", failed: "failed" };
+/** Re-renders now and then so elapsed times keep moving. */
+function useNow(ms = 15_000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(id);
+  }, [ms]);
+  return now;
+}
 
+/** Subagents running right now (agent, task, elapsed). Renders nothing when none is running. */
 export function SubagentsCard() {
-  const { data, error } = useSource(() => subagents.list(), "subagents");
-  const active = data?.filter((s) => s.status === "running" || s.status === "waiting").length ?? 0;
+  const { data } = useSource(() => subagents.list(), "subagents");
+  const now = useNow();
+  const running = data?.filter((s) => s.status === "running") ?? [];
+  if (!running.length) return null;
   return (
-    <Card title="Subagents" corner={data ? `${active} active` : undefined} className="md:col-span-1">
-      {data?.length ? (
-        <ul className="flex flex-col gap-[9px]">
-          {data.map((s) => (
-            <li key={s.id} className="grid grid-cols-[8px_76px_1fr_auto] items-center gap-x-2.5 text-[12.5px] md:grid-cols-[8px_88px_1fr_auto] md:gap-x-3 md:text-[13px]">
-              <span role="img" aria-label={STATUS_LABEL[s.status]} className={`h-2 w-2 rounded-full ${DOT[s.status]}`} />
-              <span className="truncate font-mono text-[11px] md:text-[11.5px]" title={s.name}>{s.name}</span>
-              <span className="truncate text-ink-2">{s.task}</span>
-              <span className="tabular text-[12px] text-ink-3">
-                {s.status === "done" || s.status === "failed" ? STATUS_LABEL[s.status] : formatElapsed((Date.now() - new Date(s.startedAt).getTime()) / 1000)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : data ? (
-        <Quiet>No agents running.</Quiet>
-      ) : error ? (
-        <Problem error={error} />
-      ) : null}
+    <Card title="Subagents" corner={<span className="text-plum-bar">{running.length} running</span>}>
+      <ul className="flex flex-col gap-2">
+        {running.map((s) => (
+          <li key={s.id} className="grid grid-cols-[8px_1fr_auto] items-start gap-x-2.5 text-[12.5px]">
+            <span role="img" aria-label="running" className="mt-[5px] h-2 w-2 rounded-full bg-st-run shadow-[0_0_0_3px_rgba(154,103,240,0.22)]" />
+            <span className="min-w-0">
+              <span className="block truncate font-mono text-[11.5px]" title={s.name}>{s.name}</span>
+              <span className="block truncate text-ink-2" title={s.task}>{s.task}</span>
+            </span>
+            <span className="tabular pt-px text-[12px] text-ink-3">{formatElapsed((now - new Date(s.startedAt).getTime()) / 1000)}</span>
+          </li>
+        ))}
+      </ul>
     </Card>
   );
 }

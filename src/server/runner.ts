@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
+import { LANE_LABEL, laneOf, type Lane } from "../data/types.ts";
 import { felixDir, httpError, readDash, writeDash } from "./felix-dir.ts";
 
 /**
@@ -12,6 +13,8 @@ export interface StoredConversation {
   id: string;
   title: string;
   updated: string;
+  /** Missing on older conversations: Felix's. */
+  lane?: Lane;
   sessionId?: string;
   messages: { role: "user" | "felix"; text: string }[];
 }
@@ -148,7 +151,7 @@ export async function reserve() {
   const slot: Slot = { aborting: false, exited: Promise.resolve() };
   current = slot;
   return {
-    start: (o: { message: string; conversationId: string; model?: string; title?: string }) => startRun(slot, o),
+    start: (o: { message: string; conversationId: string; model?: string; title?: string; lane?: Lane }) => startRun(slot, o),
     release: () => {
       if (current === slot && !slot.run) current = null;
     },
@@ -160,10 +163,10 @@ async function loadStore() {
 }
 
 export async function history() {
-  return (await loadStore()).map(({ sessionId: _s, ...c }) => c);
+  return (await loadStore()).map(({ sessionId: _s, ...c }) => ({ ...c, lane: laneOf(c.lane), status: "answered" as const }));
 }
 
-async function startRun(slot: Slot, o: { message: string; conversationId: string; model?: string; title?: string }): Promise<Run> {
+async function startRun(slot: Slot, o: { message: string; conversationId: string; model?: string; title?: string; lane?: Lane }): Promise<Run> {
   let store: StoredConversation[];
   try {
     store = await loadStore();
@@ -174,7 +177,10 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
   const cwd = felixDir();
   const handoff = prev?.sessionId ? await rollover(cwd, prev.sessionId) : null;
   const resume = handoff ? undefined : prev?.sessionId;
-  const input = handoff ? `${handoff}\n\n---\n\n${o.message}` : o.message;
+  // A follow-up stays in its thread's lane. Felix's own lane needs no note; the others tell Felix where the message belongs.
+  const lane = prev ? laneOf(prev.lane) : laneOf(o.lane);
+  const said = lane === "felix" ? o.message : `[Dashboard lane: ${LANE_LABEL[lane]}] ${o.message}`;
+  const input = handoff ? `${handoff}\n\n---\n\n${said}` : said;
   const env = { ...process.env };
   delete env.CLAUDECODE; // the dashboard may itself be started from a Claude Code shell
   delete env.CLAUDE_CODE_SUBAGENT_MODEL; // never force one model onto every subagent: Felix's Triage loop picks them
@@ -212,7 +218,7 @@ async function startRun(slot: Slot, o: { message: string; conversationId: string
     if (!state.text && !error) error = state.error ?? "Felix finished without a reply.";
     try {
       const all = await loadStore().catch(() => store);
-      const c = all.find((x) => x.id === o.conversationId) ?? { id: o.conversationId, title: o.title ?? o.message.slice(0, 48), updated: "", messages: [] };
+      const c = all.find((x) => x.id === o.conversationId) ?? { id: o.conversationId, title: o.title ?? o.message.slice(0, 48), lane, updated: "", messages: [] };
       c.messages.push({ role: "user", text: o.message });
       if (state.text) c.messages.push({ role: "felix", text: state.text + (slot.aborting ? " (stopped)" : "") });
       if (error && !slot.aborting) c.messages.push({ role: "felix", text: `Felix did not answer: ${error}` });

@@ -1,7 +1,7 @@
 import { validateEntry, type ScheduleEntry } from "../data/schedule-spec.ts";
-import type { Approval, Conversation } from "../data/types.ts";
+import { LANES, laneOf, type Approval, type Conversation, type Lane } from "../data/types.ts";
 import {
-  BLOCKER_FILES, DETAILS_PATH, HANDOFF_RE, NOTE_PATH, ID_RE, checkChoice, decisionText, derive, fromSnapshot, httpError, parseBlocks, parseLines, safeRel, setStatus, toApproval, toGraph,
+  BLOCKER_FILES, DETAILS_PATH, WORKFLOWS_FILE, HANDOFF_RE, NOTE_PATH, ID_RE, checkChoice, decisionText, derive, fromSnapshot, httpError, parseBlocks, parseLines, safeRel, setStatus, toApproval, toGraph,
   toManual, toSchedule, upcoming, type Block, type Decision, type Origin, type Raw, type Snapshot,
 } from "../server/parse.ts";
 import { FLOWCHART, buildFeed, darkHtml, isLoopNotePath, setReview } from "../server/loop-notes.ts";
@@ -181,10 +181,11 @@ async function decide(gh: GitHub, body: Record<string, unknown>) {
 /**
  * memory/inbox/chat.md holds one ```turn block per message:
  *   id (<conversation>-<n>), conversation, n, at, via (note; older turns may say routine), status (noted),
+ *   lane (felix | swify | local | routine; missing means felix; every turn of a conversation has the first turn's lane),
  *   woke (when the main lane was poked to answer now), reply (memory/inbox/replies/<id>.md), text (JSON string)
  * The main-lane Felix answers each "noted" turn by writing its reply file: at its next turn, or at once when woken.
  */
-export interface Turn { id: string; conversation: string; n: number; at: string; via: "routine" | "note"; status: string; session_url?: string; woke?: string; reply: string; text: string }
+export interface Turn { id: string; conversation: string; n: number; at: string; lane: Lane; via: "routine" | "note"; status: string; session_url?: string; woke?: string; reply: string; text: string }
 const HEADER = `---
 type: inbox
 status: active
@@ -198,12 +199,13 @@ Messages Franchesca sent from the F.E.L.I.X. dashboard. Written by the dashboard
 `;
 const KEEP_TURNS = 200;
 
-const turnText = (t: Turn) => ["```turn", ...Object.entries(t).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${k}: ${k === "text" ? JSON.stringify(v) : v}`), "```"].join("\n");
+// The default lane is left out, so turns written before lanes existed stay byte for byte the same.
+const turnText = (t: Turn) => ["```turn", ...Object.entries(t).filter(([k, v]) => v !== undefined && v !== "" && !(k === "lane" && v === "felix")).map(([k, v]) => `${k}: ${k === "text" ? JSON.stringify(v) : v}`), "```"].join("\n");
 
 export function parseTurns(text: string): Turn[] {
   return parseBlocks(text, "turn").flatMap(({ fields: f }) =>
     CONV_RE.test(f.conversation ?? "") && /^\d+$/.test(f.n ?? "")
-      ? [{ id: f.id, conversation: f.conversation, n: Number(f.n), at: f.at, via: f.via === "routine" ? "routine" : "note", status: f.status, session_url: f.session_url || undefined, woke: f.woke || undefined, reply: f.reply, text: f.text ?? "" } as Turn]
+      ? [{ id: f.id, conversation: f.conversation, n: Number(f.n), at: f.at, lane: laneOf(f.lane), via: f.via === "routine" ? "routine" : "note", status: f.status, session_url: f.session_url || undefined, woke: f.woke || undefined, reply: f.reply, text: f.text ?? "" } as Turn]
       : []);
 }
 
@@ -214,14 +216,16 @@ const inboxText = (turns: Turn[]) => HEADER.replace("DATE", new Date().toISOStri
  * Adds a turn (n = next in its conversation) with a sha-checked commit. Appends are safe to redo, so a clash with a
  * Felix commit is retried twice from a fresh read.
  */
-async function appendTurn(gh: GitHub, t: Omit<Turn, "id" | "n" | "at" | "reply">, message: string, rateCheck?: (turns: Turn[]) => void) {
+async function appendTurn(gh: GitHub, t: Omit<Turn, "id" | "n" | "at" | "reply" | "lane"> & { lane?: Lane }, message: string, rateCheck?: (turns: Turn[]) => void) {
   for (let attempt = 0; ; attempt++) {
     const file = await gh.file(INBOX);
     const turns = file ? parseTurns(utf8(file.bin)) : [];
     rateCheck?.(turns);
     const n = Math.max(0, ...turns.filter((x) => x.conversation === t.conversation).map((x) => x.n)) + 1;
     const id = `${t.conversation}-${n}`;
-    const turn: Turn = { id, conversation: t.conversation, n, at: new Date().toISOString(), via: t.via, status: t.status, reply: `${REPLIES}/${id}.md`, text: t.text };
+    // A follow-up stays in its thread's lane, whatever the page says.
+    const lane = turns.find((x) => x.conversation === t.conversation)?.lane ?? t.lane ?? "felix";
+    const turn: Turn = { id, conversation: t.conversation, n, at: new Date().toISOString(), lane, via: t.via, status: t.status, reply: `${REPLIES}/${id}.md`, text: t.text };
     try {
       const saved = await gh.put(INBOX, toBin(inboxText([...turns, turn])), file?.sha, message);
       return { ...saved, turn };
@@ -287,7 +291,8 @@ async function send(gh: GitHub, env: Env, body: Record<string, unknown>) {
   if (!CONV_RE.test(conversation) || conversation === ACTIONS_ID) throw httpError(400, "That conversation id is not valid.");
   let hourCount = 0;
   const count = (turns: Turn[]) => void (hourCount = turns.filter((x) => x.woke && Date.now() - Date.parse(x.woke) < 3_600_000).length);
-  const { turn } = await appendTurn(gh, { conversation, via: "note", status: "noted", text: message }, `${DASH}note ${conversation}`, count);
+  if (body.lane !== undefined && !(LANES as readonly unknown[]).includes(body.lane)) throw httpError(400, "That lane is not valid.");
+  const { turn } = await appendTurn(gh, { conversation, lane: laneOf(body.lane), via: "note", status: "noted", text: message }, `${DASH}note ${conversation}`, count);
   const out = { turn: { id: turn.id, n: turn.n, reply: turn.reply } };
   const setup = wakeSetup(env);
   if (setup !== "ready") return { state: "noted", ...out, ...(setup ? { why: `${setup}.` } : {}) };
@@ -308,6 +313,7 @@ async function history(gh: GitHub, env: Env): Promise<Conversation[]> {
   const have = new Set((await gh.list(REPLIES)).map((n) => `${REPLIES}/${n}`));
   const convs = new Map<string, Turn[]>();
   for (const t of turns) convs.set(t.conversation, [...(convs.get(t.conversation) ?? []), t]);
+  // shortcut: the newest 15 threads across all lanes (each costs reply reads); raise it or read per lane if a quiet lane drops off.
   const latest = [...convs.values()].sort((a, b) => Date.parse(b.at(-1)!.at) - Date.parse(a.at(-1)!.at)).slice(0, 15);
   return Promise.all(latest.map(async (ts) => {
     const messages: Conversation["messages"] = [];
@@ -319,8 +325,9 @@ async function history(gh: GitHub, env: Env): Promise<Conversation[]> {
       else if (t.via === "routine") messages.push({ role: "felix", text: "No reply yet.", ...(t.session_url ? { href: t.session_url } : {}) }); // older turns
       else messages.push({ role: "felix", text: "Waiting for Felix. Felix answers at its next turn.", ...(main ? { href: main, linkText: "Open in Claude" } : {}) });
     }
-    const first = ts[0];
-    return { id: first.conversation, title: first.conversation === ACTIONS_ID ? "Approvals and retries" : first.text.slice(0, 48), updated: ts.at(-1)!.at, messages };
+    const first = ts[0], last = ts.at(-1)!;
+    const status = have.has(last.reply) || last.status === "failed" ? "answered" : "waiting";
+    return { id: first.conversation, title: first.conversation === ACTIONS_ID ? "Approvals and retries" : first.text.slice(0, 48), lane: first.lane, status, updated: last.at, messages };
   }));
 }
 
@@ -550,6 +557,11 @@ export async function handleApi(req: Request, env: Env): Promise<Response> {
       }
       case "GET /businesses/loops": return json(await loopFeed(gh));
       case "POST /businesses/review": return json(await reviewNote(gh, body));
+      case "GET /workflows": {
+        const raw = await gh.text(WORKFLOWS_FILE);
+        if (raw === null) throw httpError(404, "workflows.json is missing. Run python3 scripts/build-workflows.py in Felix's folder.");
+        return json(JSON.parse(raw));
+      }
       case "GET /schedules": return json((await schedules(gh)).entries.map(toSchedule));
       case "POST /schedules": return json(await addSchedule(gh, body));
       case "GET /calendar": return json(await calendar(env, Math.min(10, Math.max(1, Number(q("limit")) || 3))));
